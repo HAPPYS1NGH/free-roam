@@ -41,6 +41,7 @@
 .ta-caption-track { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The sound toggle in the caption's own voice, with a full-height hit area. */
 .ta-caption .p-sound { flex: none; min-height: 32px; padding: 0; font: inherit; letter-spacing: inherit; color: var(--muted); }
+.ta-caption .p-sound:focus-visible { outline-offset: -2px; }
 .ta-caption-note { color: var(--muted); }
 .ta-caption-time { color: var(--accent); margin-left: 6px; transition: color 400ms var(--ease-out); }
 
@@ -50,7 +51,7 @@
 /* On touch, trying the radio comes first and sending it to a Mac second. */
 @media (hover: none) {
   .ta-actions { gap: 12px; }
-  .ta-actions .ta-try { order: -1; min-height: 48px; padding: 0 24px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; transition: scale 150ms ease-out; }
+  .ta-actions .ta-try { min-height: 48px; padding: 0 24px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; transition: scale 150ms ease-out; }
   .ta-actions .ta-try:active { scale: 0.97; }
   .ta-actions .p-button { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.3); }
 }

@@ -47,7 +47,7 @@
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --gutter: max(20px, min(56px, 4vw));
+  --gutter: max(20px, min(56px, 4vw), env(safe-area-inset-left), env(safe-area-inset-right));
   --max: 1320px;
 
   min-height: 100svh;
@@ -73,7 +73,7 @@
 
 /* ---------------------------------------------------------------- base */
 .p-page *, .p-page *::before, .p-page *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: oklch(0.165 0.018 255); color-scheme: dark; }
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; background: oklch(0.165 0.018 255); color-scheme: dark; }
 body { margin: 0; background: oklch(0.165 0.018 255); }
 .skip-link { position: fixed; top: 8px; left: 8px; z-index: 12; padding: 14px; background: white; color: black; font: 14px/1 -apple-system, BlinkMacSystemFont, sans-serif; transform: translateY(-150%); }
 .skip-link:focus { transform: translateY(0); }
@@ -82,8 +82,9 @@ body { margin: 0; background: oklch(0.165 0.018 255); }
 .p-page p { line-height: 1.6; text-wrap: pretty; }
 .p-page a { color: inherit; text-decoration: none; }
 .p-page button { font: inherit; color: inherit; cursor: pointer; }
-.p-page :is(a, button, summary) { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-.p-page :is(a, button, summary):focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 4px; }
+:is(a, button, summary) { touch-action: manipulation; }
+.p-page :is(a, button, summary):focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
+.p-page :is(a, button, summary):not(.p-button, .p-nudge-close):focus-visible { border-radius: 4px; }
 .p-page ::selection { background: oklch(0.8 0.05 250 / 0.35); }
 .p-page [id] { scroll-margin-top: 24px; }
 .p-wrap { width: min(var(--max), 100% - 2 * var(--gutter)); margin-inline: auto; }
@@ -100,7 +101,7 @@ body { margin: 0; background: oklch(0.165 0.018 255); }
   transition-timing-function: ease-out;
 }
 .p-button:active { scale: 0.97; }
-.p-button-sm { min-height: 40px; padding: 0 16px; font-size: 13px; }
+.p-button-sm { min-height: 44px; padding: 0 16px; font-size: 13px; }
 .p-button-md { min-height: 48px; padding: 0 20px 0 18px; font-size: 14px; }
 .p-button-lg { min-height: 56px; padding: 0 26px 0 22px; font-size: 15px; }
 .p-apple { width: 15px; height: 18px; margin-top: -2px; flex: none; }
@@ -110,7 +111,7 @@ body { margin: 0; background: oklch(0.165 0.018 255); }
   .p-button:hover { background: color-mix(in oklch, var(--accent), white 14%); }
 }
 .p-sound { min-height: 44px; padding: 0 4px; border: 0; background: none; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
-.p-sound:disabled { opacity: 0.6; cursor: default; }
+.p-sound[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 
 /* ---------------------------------------------------------------- keycaps */
 .keycap {
@@ -192,9 +193,9 @@ body { margin: 0; background: oklch(0.165 0.018 255); }
 .p-footer-line { font: 500 13px/1 var(--font-mono); color: var(--muted); }
 
 /* ---------------------------------------------------------------- wheel overlay, as in the Mac app (src/styles.css .wheel-backdrop) */
-.wheel-backdrop { position: fixed; inset: 0; z-index: 10; -webkit-backdrop-filter: saturate(var(--saturation)) brightness(var(--brightness)) blur(var(--blur)); backdrop-filter: saturate(var(--saturation)) brightness(var(--brightness)) blur(var(--blur)); background: radial-gradient(ellipse farthest-corner, transparent 46%, rgb(4 8 18 / calc(0.12 * var(--vignette))) 60%, rgb(4 8 18 / calc(0.29 * var(--vignette))) 74%, rgb(4 8 18 / calc(0.54 * var(--vignette))) 88%, rgb(4 8 18 / calc(0.7 * var(--vignette))) 100%), rgb(70 120 210 / 0.07); }
+.wheel-backdrop { position: fixed; inset: 0; z-index: 10; touch-action: none; -webkit-backdrop-filter: saturate(var(--saturation)) brightness(var(--brightness)) blur(var(--blur)); backdrop-filter: saturate(var(--saturation)) brightness(var(--brightness)) blur(var(--blur)); background: radial-gradient(ellipse farthest-corner, transparent 46%, rgb(4 8 18 / calc(0.12 * var(--vignette))) 60%, rgb(4 8 18 / calc(0.29 * var(--vignette))) 74%, rgb(4 8 18 / calc(0.54 * var(--vignette))) 88%, rgb(4 8 18 / calc(0.7 * var(--vignette))) 100%), rgb(70 120 210 / 0.07); }
 .wheel-layer { position: fixed; inset: 0; z-index: 11; display: grid; place-items: center; align-content: center; pointer-events: none; color: #ece8de; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
-.wheel-layer-face { width: min(calc(100vw - 32px), calc(100dvh - 32px)); display: grid; justify-items: center; pointer-events: auto; }
+.wheel-layer-face { width: min(calc(100vw - 32px), calc(100dvh - 32px)); display: grid; justify-items: center; pointer-events: auto; touch-action: none; }
 .wheel-layer-face .production-wheel-stage { max-width: none; margin: 0; }
 .wheel-pick { position: fixed; inset: 0; z-index: 1; cursor: none; pointer-events: auto; }
 .wheel-hint, .wheel-close { position: fixed; bottom: max(80px, env(safe-area-inset-bottom)); font-size: 13px; color: #d7dcd6; }
@@ -244,7 +245,7 @@ body { margin: 0; background: oklch(0.165 0.018 255); }
 .p-nudge p { flex: 1; min-width: 0; font-size: 13px; line-height: 1.35; color: var(--muted); }
 .p-nudge .keycap { color: var(--ink); }
 .p-nudge .p-button { flex: none; }
-.p-nudge-close { flex: none; display: grid; place-items: center; width: 40px; height: 40px; margin-left: -4px; border: 0; border-radius: 50%; background: none; color: var(--faint); }
+.p-nudge-close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -4px; border: 0; border-radius: 50%; background: none; color: var(--faint); }
 
 /* ---------------------------------------------------------------- responsive */
 @media (max-width: 1050px) { .p-dial, .p-faq { grid-template-columns: 1fr; } .p-faq { gap: 32px; } }
