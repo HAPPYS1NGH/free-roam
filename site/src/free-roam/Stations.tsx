@@ -13,7 +13,7 @@ export function Stations() {
     <div className="p-section-head">
       <p className="p-eyebrow">On the dial</p>
       <h2 id="dial-title">Tune in mid-song, like real radio.</h2>
-      <p>Each playlist keeps playing on its own clock, so you land wherever it's got to. These are my stations. Yours will be your own playlists.</p>
+      <p>Each playlist keeps playing on its own clock, so you land wherever it’s got to. These are my stations. Yours will be your own playlists.</p>
     </div>
     <ul className="p-dial-list">
       {demoSlots.map((slot, index) => {
