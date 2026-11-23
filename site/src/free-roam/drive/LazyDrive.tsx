@@ -1,8 +1,15 @@
-import { lazy, Suspense, useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState, type ComponentProps, type ComponentType } from "react"
+import type { CoastDrive as CoastDriveScene } from "./CoastDrive"
 
 // three.js and the scene load as a separate chunk, so visitors who never get
-// the live drive never download it.
-const CoastDrive = lazy(() => import("./CoastDrive").then(module => ({ default: module.CoastDrive })))
+// the live drive never download it. If the chunk fails (deploy skew, a flaky
+// network), the still photo stays: an uncaught lazy error would unmount the page.
+const CoastDrive = lazy<ComponentType<ComponentProps<typeof CoastDriveScene>>>(() => import("./CoastDrive")
+  .then(module => ({ default: module.CoastDrive }))
+  .catch((error: unknown) => {
+    console.warn("Live drive failed to load", error)
+    return { default: () => null }
+  }))
 
 type Connection = { saveData?: boolean; effectiveType?: string }
 
