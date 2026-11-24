@@ -47,7 +47,7 @@ struct CaptionTests {
 
     @Test func saysWhenThereIsNothingToPlay() {
         let caption = CaptionLines(station: station, tracks: [], at: Broadcast.epoch)
-        #expect([caption.station, caption.artist, caption.title] == ["Late Night", "", "No songs in Late Night"])
+        #expect([caption.station, caption.artist, caption.title] == ["Late Night", "", "No songs"])
     }
 
     @Test func aNoticeTakesTheTracksPlace() {

@@ -286,8 +286,4 @@ struct StationPickerPhaseTests {
         #expect(phase(false, error) == .failed(error.localizedDescription))
     }
 
-    @Test func offersTheOtherApp() {
-        #expect(StationPicker.otherApp(than: .music) == .spotify)
-        #expect(StationPicker.otherApp(than: .spotify) == .music)
-    }
 }

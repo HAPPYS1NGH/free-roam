@@ -135,7 +135,6 @@ struct StationPicker: View {
                     Text(message)
                 } actions: {
                     Button("Try Again", action: reload)
-                    useOtherAppButton
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .signedOut:
@@ -156,7 +155,6 @@ struct StationPicker: View {
                     Text("Your stations are \(app.name) playlists. Make one in \(app.name), then check again.")
                 } actions: {
                     Button("Check Again", action: reload)
-                    useOtherAppButton
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready:
@@ -164,17 +162,6 @@ struct StationPicker: View {
             }
         }
         .frame(minWidth: Self.minWidth, idealWidth: Self.minWidth, maxWidth: .infinity, minHeight: 480, idealHeight: 600, maxHeight: .infinity, alignment: .top)
-    }
-
-    /// For someone who plays from the other app, such as a Spotify listener
-    /// whose Free Roam started on Music.
-    private var useOtherAppButton: some View {
-        let other = Self.otherApp(than: app)
-        return Button("Use \(other.name) Instead") { selectApp(other) }
-    }
-
-    nonisolated static func otherApp(than app: MusicApp) -> MusicApp {
-        app == .music ? .spotify : .music
     }
 
     private var isFull: Bool {

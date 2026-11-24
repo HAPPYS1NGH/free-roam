@@ -114,9 +114,8 @@ struct CaptionLines: Equatable {
     let artist: String
     let title: String
 
-    static func noSongs(in station: String) -> String {
-        "No songs in \(station)"
-    }
+    /// The station's name is the line above, so it isn't repeated.
+    static let noSongs = "No songs"
 
     /// For a wheel with only Radio Off on it.
     static let noStations = "Add stations in Settings"
@@ -151,7 +150,7 @@ struct CaptionLines: Equatable {
         }
         guard let index = musicIndex ?? Broadcast.onAir(durations: tracks.map(\.duration), at: date)?.index else {
             artist = ""
-            title = Self.noSongs(in: station.name)
+            title = Self.noSongs
             return
         }
         artist = tracks[index].artist

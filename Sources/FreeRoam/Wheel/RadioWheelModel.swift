@@ -85,8 +85,8 @@ final class RadioWheelModel {
     /// Music is playing. Nil after a tune, until the next press asks again.
     private(set) var nowPlaying: NowPlaying?
     /// Why the last tune didn't play, shown in the caption until the
-    /// highlight moves or another tune starts. A tune that fails after the
-    /// wheel closed says so at the next open.
+    /// highlight moves, another tune starts or the wheel closes. A tune that
+    /// fails after the wheel closed says so at the next open only.
     private(set) var notice: String?
     @ObservationIgnored private var playingRead: Task<Void, Never>?
     /// Tunes whose commands haven't reached Music yet, or that launched Music
@@ -227,6 +227,7 @@ final class RadioWheelModel {
         capture?.cancel()
         capture = nil
         isOpen = false
+        notice = nil
         escape.unregister()
         panel.stopInput()
         sounds.play(.close)
@@ -424,7 +425,7 @@ final class RadioWheelModel {
             guard tunedID == id else { return }
             // A station with nothing to play is dead air, like Radio Off.
             guard durations.contains(where: { $0 > 0 }) else {
-                notice = CaptionLines.noSongs(in: stationName(id: id))
+                notice = CaptionLines.noSongs
                 try await MusicApp.bridge.pause()
                 details.reloadIfChanged(id, trackCount: durations.count)
                 log.notice("Playlist \(id, privacy: .public) has no tracks to play, so Music is paused")

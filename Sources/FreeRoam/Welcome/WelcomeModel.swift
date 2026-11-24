@@ -63,9 +63,12 @@ final class WelcomeModel {
     /// may control the app you play from. The cinematic backdrop is optional,
     /// so it doesn't count. Closing the window any other way leaves it to
     /// show at the next launch. Anyone who set up 0.1.0 never had the choice
-    /// of Spotify, so they see it once whatever they chose then.
-    nonisolated static func shouldShow(dontShowAgain: Bool, pickedAppAllowed: Bool, appChosen: Bool = true) -> Bool {
-        !appChosen || (!dontShowAgain && !pickedAppAllowed)
+    /// of Spotify, so with Spotify installed they see it once whatever they
+    /// chose then. Without it there's nothing to choose.
+    nonisolated static func shouldShow(
+        dontShowAgain: Bool, pickedAppAllowed: Bool, appChosen: Bool = true, hasChoice: Bool = true
+    ) -> Bool {
+        (!appChosen && hasChoice) || (!dontShowAgain && !pickedAppAllowed)
     }
 
     /// An app only says whether Free Roam may control it while it's running,
@@ -87,7 +90,11 @@ final class WelcomeModel {
     }
 
     var shouldShow: Bool {
-        Self.shouldShow(dontShowAgain: dontShowAgain, pickedAppAllowed: checked[picked] == .allowed, appChosen: MusicApp.hasBeenChosen)
+        Self.shouldShow(
+            dontShowAgain: dontShowAgain, pickedAppAllowed: checked[picked] == .allowed,
+            appChosen: MusicApp.hasBeenChosen,
+            hasChoice: NSWorkspace.shared.urlForApplication(withBundleIdentifier: SpotifyBridge.bundleID) != nil
+        )
     }
 
     /// For when the window closes: you've seen the choice, so the app it
@@ -150,7 +157,7 @@ final class WelcomeModel {
     private func ask(_ app: MusicApp) async throws {
         let bridge = app.bridge
         if !bridge.isRunning { try await bridge.openHidden() }
-        update(app, to: try await bridge.permissionOnceStarted(), asked: true)
+        update(app, to: try await bridge.permissionOnceStarted())
         try Task.checkCancellation()
         switch permissions[app] {
         case .denied:
