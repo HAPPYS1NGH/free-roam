@@ -16,6 +16,12 @@ enum MusicApp: String, CaseIterable, Codable, Sendable {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey) }
     }
 
+    /// False until you've picked an app, as for anyone who set up 0.1.0,
+    /// which had no choice to make.
+    static var hasBeenChosen: Bool {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(MusicApp.init) != nil
+    }
+
     /// The bridge to the current app.
     static var bridge: any MusicAppBridge.Type { current.bridge }
 
@@ -43,6 +49,9 @@ protocol MusicAppBridge {
     /// itself, so they can be read while the app is closed, and an empty
     /// list really means there are none.
     static var listsSavedPlaylists: Bool { get }
+    /// Whether listing playlists sends Apple Events, and so needs, or raises,
+    /// macOS's Automation prompt.
+    static var needsPermissionToList: Bool { get }
 
     /// Never prompts. The app has to be running for macOS to answer.
     static func permission() -> MusicPermission
@@ -99,6 +108,8 @@ protocol MusicAppBridge {
 }
 
 extension MusicAppBridge {
+    static var needsPermissionToList: Bool { true }
+
     /// Whether playlists and tracks can be read now, without launching the app.
     static var canReadPlaylists: Bool { listsSavedPlaylists || isRunning }
 
