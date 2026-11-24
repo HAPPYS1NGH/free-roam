@@ -64,6 +64,11 @@ enum MusicBridgeError: LocalizedError, Equatable {
     case notRunning
     case optionHeld
     case invalidPersistentID(String)
+    /// The app no longer has a playlist with this ID, such as a station
+    /// whose playlist was deleted.
+    case playlistMissing(String)
+    /// Spotify is open but nobody is signed in, so it lists nothing.
+    case signedOut
     case script(code: Int, message: String)
 
     init(errorInfo: NSDictionary) {
@@ -83,6 +88,8 @@ enum MusicBridgeError: LocalizedError, Equatable {
         case .notRunning: "\(MusicApp.current.name) isn't running."
         case .optionHeld: "⌥ stayed down, and Music asks for a library when it starts with ⌥ held."
         case .invalidPersistentID(let id): "Not a \(MusicApp.current.name) ID: \(id)"
+        case .playlistMissing: "That playlist isn't in \(MusicApp.current.name) anymore."
+        case .signedOut: "Sign in to Spotify to see your playlists."
         case .script(let code, let message): "\(MusicApp.current.name) error \(code): \(message)"
         }
     }
