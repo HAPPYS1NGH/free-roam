@@ -69,7 +69,8 @@ protocol MusicAppBridge {
 
     /// The playlists Settings lists, in order.
     static func playlists() async throws -> [Playlist]
-    /// Each track's length in seconds, in playlist order.
+    /// Each track's length in seconds, in playlist order. A track the app
+    /// can't play counts as 0, so the station skips it.
     static func trackDurations(playlistID: String) async throws -> [TimeInterval]
     static func tracks(playlistID: String) async throws -> [Track]
     /// How many tracks a playlist has, and the albums of the first ones, to
@@ -83,7 +84,8 @@ protocol MusicAppBridge {
     static func play(playlistID: String, track number: Int) async throws -> String?
     /// The fallback when `play(playlistID:track:)` fails: the playlist on
     /// shuffle. Returns whether shuffle or repeat changed, and the 1-based
-    /// track it started on, or 0 when the app can't say.
+    /// track it started on, or 0 when the app can't say. When nothing
+    /// plays, shuffle and repeat go back to how they were.
     static func play(playlistID: String) async throws -> (orderChanged: Bool, track: Int)
     /// Sent again a moment after `play(playlistID:track:)`, so the station
     /// carries on from the track on air the way its clock expects.

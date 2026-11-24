@@ -282,6 +282,113 @@ struct MusicBridgeTests {
         #expect(MusicBridge.parseTracks(result) == [Track(title: "One", artist: "A", album: "X", duration: 200)])
     }
 
+    @Test func playsFilesStreamsAndWhatMusicCanStream() {
+        let code = MusicBridge.fourCharCode
+        #expect(MusicBridge.isPlayable(kind: code("cFlT"), cloudStatus: code("kUnk"), hasFile: true))
+        #expect(MusicBridge.isPlayable(kind: code("cURT"), cloudStatus: code("kUnk"), hasFile: false))
+        #expect(MusicBridge.isPlayable(kind: code("cShT"), cloudStatus: code("kSub"), hasFile: false))
+        #expect(MusicBridge.isPlayable(kind: code("cFlT"), cloudStatus: code("kUpl"), hasFile: false))
+    }
+
+    @Test func skipsTracksMusicCantPlay() {
+        let code = MusicBridge.fourCharCode
+        // A missing file that isn't in iCloud, as with iCloud Music Library off.
+        #expect(!MusicBridge.isPlayable(kind: code("cFlT"), cloudStatus: code("kUnk"), hasFile: false))
+        #expect(!MusicBridge.isPlayable(kind: code("cShT"), cloudStatus: code("kRej"), hasFile: false))
+        #expect(!MusicBridge.isPlayable(kind: code("cShT"), cloudStatus: code("kRev"), hasFile: false))
+        #expect(!MusicBridge.isPlayable(kind: code("cFlT"), cloudStatus: code("kRev"), hasFile: true))
+        #expect(!MusicBridge.isPlayable(kind: code("cShT"), cloudStatus: code("kPrR"), hasFile: false))
+    }
+
+    /// Track 2 is a file track whose file has gone, and track 3 is no longer
+    /// on Apple Music, so the station skips both.
+    @Test func zeroesTheDurationsOfTracksMusicCantPlay() {
+        let durations = NSAppleEventDescriptor.list()
+        for (index, seconds) in [200.0, 180, 240, 210].enumerated() {
+            durations.insert(NSAppleEventDescriptor(double: seconds), at: index + 1)
+        }
+        let result = NSAppleEventDescriptor.list()
+        result.insert(durations, at: 1)
+        result.insert(playability(
+            kinds: ["cFlT", "cFlT", "cShT", "cShT"],
+            statuses: ["kUpP", "kUnk", "kRev", "kSub"],
+            trackIDs: [11, 12, 13, 14],
+            files: [(11, true), (12, false)]
+        ), at: 2)
+
+        #expect(MusicBridge.parsePlayableDurations(result) == [200, 0, 0, 210])
+    }
+
+    @Test func countsEveryTrackAsPlayableWhenMusicCouldntSay() {
+        #expect(MusicBridge.parsePlayability(.list(), count: 2) == [true, true])
+        #expect(MusicBridge.parsePlayability(nil, count: 1) == [true])
+    }
+
+    @Test func zeroesTracksThatCantPlayForTheCaptionToo() {
+        let durations = NSAppleEventDescriptor.list()
+        durations.insert(NSAppleEventDescriptor(double: 200), at: 1)
+        durations.insert(NSAppleEventDescriptor(double: 180), at: 2)
+        let result = NSAppleEventDescriptor.list()
+        result.insert(list(["One", "Two"]), at: 1)
+        result.insert(list(["A", "B"]), at: 2)
+        result.insert(list(["X", "Y"]), at: 3)
+        result.insert(durations, at: 4)
+        result.insert(playability(kinds: ["cShT", "cShT"], statuses: ["kSub", "kRej"], trackIDs: [1, 2], files: []), at: 5)
+
+        #expect(MusicBridge.parseTracks(result).map(\.duration) == [200, 0])
+    }
+
+    @Test func readsShuffleAndRepeatToPutBack() {
+        let result = NSAppleEventDescriptor.list()
+        result.insert(NSAppleEventDescriptor(boolean: false), at: 1)
+        result.insert(NSAppleEventDescriptor(enumCode: MusicBridge.fourCharCode("kRp1")), at: 2)
+
+        let order = MusicBridge.parsePlayOrder(result)
+        #expect(order == MusicBridge.PlayOrder(shuffle: false, songRepeat: "one"))
+        #expect(order?.isOnAir == false)
+        #expect(order?.script == "set shuffle enabled to false\nset song repeat to one")
+    }
+
+    @Test func putsBackNothingMusicDidntName() {
+        let result = NSAppleEventDescriptor.list()
+        result.insert(NSAppleEventDescriptor(boolean: true), at: 1)
+        result.insert(NSAppleEventDescriptor(string: "all\"; beep"), at: 2)
+        #expect(MusicBridge.parsePlayOrder(result) == nil)
+        #expect(MusicBridge.parsePlayOrder(.list()) == nil)
+    }
+
+    private func playability(
+        kinds: [String], statuses: [String], trackIDs: [Int32], files: [(id: Int32, hasFile: Bool)]
+    ) -> NSAppleEventDescriptor {
+        let code = MusicBridge.fourCharCode
+        let kindList = NSAppleEventDescriptor.list()
+        for (index, kind) in kinds.enumerated() {
+            kindList.insert(NSAppleEventDescriptor(typeCode: code(kind)), at: index + 1)
+        }
+        let statusList = NSAppleEventDescriptor.list()
+        for (index, status) in statuses.enumerated() {
+            statusList.insert(NSAppleEventDescriptor(enumCode: code(status)), at: index + 1)
+        }
+        let idList = NSAppleEventDescriptor.list()
+        for (index, id) in trackIDs.enumerated() {
+            idList.insert(NSAppleEventDescriptor(int32: id), at: index + 1)
+        }
+        let fileIDs = NSAppleEventDescriptor.list()
+        let locations = NSAppleEventDescriptor.list()
+        for (index, file) in files.enumerated() {
+            fileIDs.insert(NSAppleEventDescriptor(int32: file.id), at: index + 1)
+            let location = file.hasFile
+                ? NSAppleEventDescriptor(fileURL: URL(fileURLWithPath: "/tmp/track.m4a"))
+                : NSAppleEventDescriptor(typeCode: OSType(cMissingValue))
+            locations.insert(location, at: index + 1)
+        }
+        let playability = NSAppleEventDescriptor.list()
+        for (index, part) in [kindList, statusList, idList, fileIDs, locations].enumerated() {
+            playability.insert(part, at: index + 1)
+        }
+        return playability
+    }
+
     private func list(_ strings: [String]) -> NSAppleEventDescriptor {
         let list = NSAppleEventDescriptor.list()
         for (index, string) in strings.enumerated() {
