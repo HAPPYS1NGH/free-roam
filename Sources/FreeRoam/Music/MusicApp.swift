@@ -118,9 +118,11 @@ extension MusicAppBridge {
     /// For reads Free Roam starts by itself, at launch or in the background.
     /// Reading Music is a script, and a script raises macOS's prompt if
     /// Free Roam hasn't been asked yet, so those reads wait until you've
-    /// answered: from the welcome window, Settings or the wheel.
+    /// answered: from the welcome window, Settings or the wheel. Only an
+    /// answer of allowed counts, because an app that couldn't be asked yet,
+    /// as while it starts, may still raise the prompt.
     static var canReadPlaylistsWithoutAsking: Bool {
-        listsSavedPlaylists || (isRunning && permission() != .notAsked)
+        listsSavedPlaylists || (isRunning && (!needsPermissionToList || permission() == .allowed))
     }
 
     /// Never prompts. An app that has only just started may not be ready to
