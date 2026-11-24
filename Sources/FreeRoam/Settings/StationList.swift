@@ -44,7 +44,12 @@ final class StationList {
     @ObservationIgnored var onChange: ([Playlist]) -> Void = { _ in }
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let read: @MainActor (MusicApp, _ launching: Bool) async throws -> [Playlist]
     @ObservationIgnored private var loading: Task<Void, Never>?
+    /// Counts reads and switches, so only the latest read can change the list
+    /// or let go of `loading`. Checking the app alone let a read left behind
+    /// by a switch from A to B and back to A clear the new read's handle.
+    @ObservationIgnored private var generation = 0
 
     private var defaultsKey: String { Self.defaultsKey(for: app) }
     private var libraryKey: String { Self.libraryKey(for: app) }
@@ -65,9 +70,16 @@ final class StationList {
         }
     }
 
-    init(defaults: UserDefaults = .standard, app: MusicApp = .current) {
+    /// `read` is for tests. It lists an app's playlists, launching it when
+    /// asked to.
+    init(
+        defaults: UserDefaults = .standard,
+        app: MusicApp = .current,
+        read: @escaping @MainActor (MusicApp, _ launching: Bool) async throws -> [Playlist] = StationList.readPlaylists
+    ) {
         self.defaults = defaults
         self.app = app
+        self.read = read
         choice = Self.saved([Entry].self, forKey: Self.defaultsKey(for: app), in: defaults)
         lastLibrary = Self.saved([Playlist].self, forKey: Self.libraryKey(for: app), in: defaults)
     }
@@ -79,6 +91,7 @@ final class StationList {
         guard newApp != app else { return }
         loading?.cancel()
         loading = nil
+        generation += 1
         app = newApp
         library = nil
         loadError = nil
@@ -90,9 +103,7 @@ final class StationList {
 
     /// The stations on the wheel, in order.
     var onWheel: [Playlist] {
-        // An empty list is far more likely a library that hasn't loaded yet,
-        // as just after Music launches, than every playlist deleted.
-        let playlists = library?.isEmpty == false || app.bridge.listsSavedPlaylists ? library ?? lastLibrary : lastLibrary
+        let playlists = library ?? lastLibrary
         let entries = choice ?? playlists.map(Self.libraryOrder) ?? []
         return entries.filter { $0.isOn && !$0.isMissing }.map { Playlist(id: $0.id, name: $0.name) }
     }
@@ -163,17 +174,19 @@ final class StationList {
     /// Takes a fresh list from Music. Once you've made a choice, playlists
     /// missing from the list are hidden, renames are picked up, and new
     /// playlists join the end of the wheel while it has room.
+    ///
+    /// An empty list is taken as it is. Music used to fail with -1728 for an
+    /// empty library, and the bridges wait until the app answers before
+    /// reading, so a successful read of nothing means there's nothing.
+    /// Ignoring it left deleted playlists on the wheel. Your stations keep
+    /// their places as missing, so they come back if the list does.
     func update(library playlists: [Playlist]) {
         if library != playlists { library = playlists }
-        let isTrusted = !playlists.isEmpty || app.bridge.listsSavedPlaylists
-        if isTrusted, playlists != lastLibrary {
+        if playlists != lastLibrary {
             lastLibrary = playlists
             save(playlists, forKey: libraryKey)
         }
-        // An empty list is far more likely a library that hasn't loaded than
-        // every playlist deleted, and taking it would hide every station.
-        // Saved playlists can't be half loaded, so theirs is taken as it is.
-        if let choice, isTrusted {
+        if let choice {
             let merged = Self.merge(choice, with: playlists)
             if merged != choice {
                 logChanges(from: choice, to: merged)
@@ -283,27 +296,77 @@ final class StationList {
     private func load(launchingMusic: Bool) {
         let loadingApp = app
         guard loading == nil, launchingMusic || loadingApp.bridge.canReadPlaylistsWithoutAsking else { return }
+        generation += 1
+        let thisLoad = generation
         loading = Task {
-            defer { if app == loadingApp { loading = nil } }
+            defer { if generation == thisLoad { loading = nil } }
             do {
-                if !loadingApp.bridge.canReadPlaylists {
-                    try await loadingApp.bridge.launch()
-                    log.notice("Launched \(loadingApp.name, privacy: .public) to list its playlists")
-                }
                 let clock = ContinuousClock()
                 let started = clock.now
-                let playlists = try await loadingApp.bridge.playlists()
-                // The app was switched while this read waited.
-                guard app == loadingApp else { return }
+                let playlists = try await read(loadingApp, launchingMusic)
+                // The app was switched, or a newer read started, while this one waited.
+                guard generation == thisLoad else { return }
                 log.notice("Read \(playlists.count) playlists in \((clock.now - started) / .milliseconds(1), format: .fixed(precision: 0)) ms")
                 update(library: playlists)
                 loadError = nil
             } catch {
-                guard app == loadingApp else { return }
+                guard generation == thisLoad else { return }
                 loadError = error
                 log.error("Couldn't load the playlists: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    /// Script errors an app gives while it's still starting: -609 and -600
+    /// before it takes Apple Events, -1712 when it's too busy to answer.
+    nonisolated static let startingErrorCodes: Set<Int> = [-609, -600, -1712]
+
+    /// Launches the app if it's closed and `launching` is true. An app that's
+    /// running may have only just started, as when Settings opens at login,
+    /// so the read waits until it answers, and a read that still hits a
+    /// starting error gets one more go.
+    static func readPlaylists(from app: MusicApp, launching: Bool) async throws -> [Playlist] {
+        let bridge = app.bridge
+        if launching, !bridge.canReadPlaylists {
+            try await bridge.launch()
+            log.notice("Launched \(app.name, privacy: .public) to list its playlists")
+        } else if bridge.isRunning, bridge.needsPermissionToList {
+            try await bridge.waitUntilAnswering()
+        }
+        do {
+            return try await bridge.playlists()
+        } catch MusicBridgeError.script(let code, _) where startingErrorCodes.contains(code) {
+            log.notice("\(app.name, privacy: .public) gave error \(code) listing its playlists, so trying once more")
+            try await Task.sleep(for: .seconds(1))
+            if bridge.isRunning, bridge.needsPermissionToList { try await bridge.waitUntilAnswering() }
+            return try await bridge.playlists()
+        }
+    }
+
+    /// The app says a station's playlist is gone, as when a tune finds it
+    /// deleted. It's hidden as missing straight away, rather than at the next
+    /// read, so the wheel stops offering it.
+    func markMissing(_ id: String) {
+        let name = allEntries.first { $0.id == id }?.name ?? lastLibrary?.first { $0.id == id }?.name ?? id
+        if let library, library.contains(where: { $0.id == id }) {
+            self.library = library.filter { $0.id != id }
+        }
+        if let lastLibrary, lastLibrary.contains(where: { $0.id == id }) {
+            let kept = lastLibrary.filter { $0.id != id }
+            self.lastLibrary = kept
+            save(kept, forKey: libraryKey)
+        }
+        if let choice, let changed = Self.markingMissing(id, in: choice) { save(changed) }
+        onChange(onWheel)
+        log.notice("\(name, privacy: .public) isn't in \(self.app.name, privacy: .public) anymore, so it's hidden")
+    }
+
+    /// Nil when the playlist isn't in the choice or is already missing.
+    nonisolated static func markingMissing(_ id: String, in entries: [Entry]) -> [Entry]? {
+        guard let index = entries.firstIndex(where: { $0.id == id && !$0.isMissing }) else { return nil }
+        var changed = entries
+        changed[index].isMissing = true
+        return changed
     }
 
     private func logChanges(from choice: [Entry], to merged: [Entry]) {

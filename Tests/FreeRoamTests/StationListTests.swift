@@ -51,9 +51,6 @@ struct StationListTests {
     @Test func followsTheLastLibraryBeforeMusicHasLoaded() {
         let stations = StationList(defaults: defaults)
         stations.update(library: library(3))
-        // As while Music's library loads after it launches.
-        stations.update(library: [])
-        #expect(stations.onWheel == library(3))
 
         let relaunched = StationList(defaults: defaults)
         #expect(relaunched.library == nil)
@@ -90,14 +87,41 @@ struct StationListTests {
         #expect(stations.entries[2].isOn == false)
     }
 
-    @Test func anEmptyListChangesNothing() {
+    /// Deleted playlists used to stay on the wheel when the library emptied.
+    @Test func anEmptyListIsTrustedWithoutAChoice() {
+        let stations = StationList(defaults: defaults)
+        stations.update(library: library(3))
+
+        stations.update(library: [])
+        #expect(stations.onWheel.isEmpty)
+        #expect(StationList(defaults: defaults).onWheel.isEmpty)
+    }
+
+    /// Your stations are hidden, not forgotten, so they come back in place.
+    @Test func anEmptyListHidesYourStationsUntilTheyComeBack() {
         let stations = StationList(defaults: defaults)
         stations.update(library: library(3))
         stations.setOn(false, id: playlist(1).id)
 
         stations.update(library: [])
+        #expect(stations.onWheel.isEmpty)
+        #expect(StationList(defaults: defaults).onWheel.isEmpty)
+
+        stations.update(library: library(3))
         #expect(stations.onWheel == [playlist(2), playlist(3)])
-        #expect(StationList(defaults: defaults).onWheel == [playlist(2), playlist(3)])
+    }
+
+    @Test func aPlaylistTheAppSaysIsGoneLeavesTheWheelAtOnce() {
+        let stations = StationList(defaults: defaults)
+        stations.update(library: library(3))
+        stations.markMissing(playlist(2).id)
+        #expect(stations.onWheel == [playlist(1), playlist(3)])
+        #expect(StationList(defaults: defaults).onWheel == [playlist(1), playlist(3)])
+
+        stations.setOn(false, id: playlist(3).id)
+        stations.markMissing(playlist(1).id)
+        #expect(stations.onWheel.isEmpty)
+        #expect(stations.choice?.first { $0.id == playlist(1).id }?.isMissing == true)
     }
 
     @Test func newPlaylistsJoinTheEndButOnesYouSwitchedOffStayOff() {
@@ -204,41 +228,68 @@ struct StationListPerAppTests {
     }
 
     @Test(arguments: MusicApp.allCases)
-    func anEmptyListLeavesEitherAppsWheelAlone(app: MusicApp) {
-        // Spotify, like Music, can list nothing while it's still starting.
+    func anEmptyListEmptiesEitherAppsWheel(app: MusicApp) {
         let stations = StationList(defaults: defaults, app: app)
         stations.update(library: [playlist("A")])
         stations.update(library: [])
-        #expect(stations.onWheel == [playlist("A")])
-        #expect(StationList(defaults: defaults, app: app).onWheel == [playlist("A")])
-    }
-
-    @Test func switchingSwapsInTheOtherAppsStations() {
-        let stations = StationList(defaults: defaults, app: .music)
-        stations.update(library: [playlist("A"), playlist("C")])
-        stations.setOn(false, id: "C")
-
-        var wheels: [[Playlist]] = []
-        stations.onChange = { wheels.append($0) }
-        stations.switchApp(to: .spotify)
-        #expect(stations.app == .spotify)
-        #expect(stations.library == nil)
-        #expect(stations.choice == nil)
         #expect(stations.onWheel.isEmpty)
-        #expect(wheels.last == [])
-
-        stations.update(library: [playlist("B")])
-        stations.switchApp(to: .music)
-        #expect(stations.library == nil)
-        // Music's saved choice is back before its playlists have loaded.
-        #expect(stations.onWheel == [playlist("A")])
-        #expect(wheels.last == [playlist("A")])
+        #expect(StationList(defaults: defaults, app: app).onWheel.isEmpty)
     }
 
-    @Test func switchingToTheSameAppChangesNothing() {
-        let stations = StationList(defaults: defaults, app: .music)
-        stations.update(library: [playlist("A")])
+    /// Switching from Music to Spotify and back while Music's first read
+    /// waits: that read finishing late mustn't change the list, or let go of
+    /// the newer read, which would let a third read start beside it.
+    @Test func aReadLeftBehindByASwitchChangesNothing() async {
+        let reads = PendingReads()
+        let stations = StationList(defaults: defaults, app: .music) { app, _ in
+            try await reads.wait(for: app)
+        }
+        stations.loadLaunchingMusic()
+        await reads.waitForCount(1)
+        stations.switchApp(to: .spotify)
         stations.switchApp(to: .music)
+        // A switch reads by itself when the app is running and has answered,
+        // so the newest read is whichever started last.
+        stations.loadLaunchingMusic()
+        await reads.waitForCount(2)
+        let latest = reads.count - 1
+
+        reads.finish(0, with: [playlist("Stale")])
+        await Task.yield()
+        #expect(stations.library == nil)
+        stations.loadLaunchingMusic()
+        await Task.yield()
+        #expect(reads.count == latest + 1)
+
+        reads.finish(latest, with: [playlist("A")])
+        for _ in 0..<10 where stations.library == nil { await Task.yield() }
         #expect(stations.library == [playlist("A")])
+        reads.finishAll()
+    }
+}
+
+/// Reads that wait until a test finishes them, in the order they started.
+@MainActor
+private final class PendingReads {
+    private var continuations: [CheckedContinuation<[Playlist], any Error>] = []
+    private var finished: Set<Int> = []
+
+    var count: Int { continuations.count }
+
+    func wait(for app: MusicApp) async throws -> [Playlist] {
+        try await withCheckedThrowingContinuation { continuations.append($0) }
+    }
+
+    func waitForCount(_ count: Int) async {
+        while continuations.count < count { await Task.yield() }
+    }
+
+    func finish(_ index: Int, with playlists: [Playlist]) {
+        guard finished.insert(index).inserted else { return }
+        continuations[index].resume(returning: playlists)
+    }
+
+    func finishAll() {
+        for index in continuations.indices { finish(index, with: []) }
     }
 }
