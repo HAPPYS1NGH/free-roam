@@ -18,6 +18,10 @@ enum SpotifyBridge: MusicAppBridge {
     /// The tool lists playlists only while Spotify runs, and can list none
     /// while Spotify is still signing in.
     static let listsSavedPlaylists = false
+    /// Listing goes through the tool, which reaches Spotify over a local
+    /// socket rather than Apple Events, so it needs no Automation permission.
+    /// Without the tool it lists the playlists saved last time.
+    static let needsPermissionToList = false
 
     // AppleScript isn't thread-safe, and this keeps slow Apple Events off the
     // main thread. `MusicBridge.execute` also holds a lock across both apps.
