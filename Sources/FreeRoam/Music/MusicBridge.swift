@@ -172,9 +172,18 @@ enum MusicBridge {
     static func playlists() async throws -> [Playlist] {
         // Variable names have to avoid Music's own terms: `names` is one of
         // its constants, so `set names to …` fails with "Access not allowed".
+        // A `whose` that matches nothing throws -1728 instead of returning an
+        // empty list: a library with no playlists of your own, or only
+        // folders. Apple Music playlists added to the library are
+        // subscription playlists, which aren't listed, because a station
+        // plays a user playlist's tracks by number.
         try await run("""
-            set playlistIDs to persistent ID of every user playlist whose special kind is none
-            set playlistNames to name of every user playlist whose special kind is none
+            try
+                set playlistIDs to persistent ID of every user playlist whose special kind is none
+                set playlistNames to name of every user playlist whose special kind is none
+            on error number \(errAENoSuchObject)
+                return {{}, {}}
+            end try
             return {playlistIDs, playlistNames}
             """, parse: parsePlaylists)
     }
