@@ -218,6 +218,39 @@ struct SpotifyCLITests {
     }
 }
 
+struct SpotifyTuneTests {
+    private let start = ContinuousClock.now
+
+    @Test func givesUpOnASongAfterTheLimitWithoutAnAd() {
+        let deadline = SpotifyBridge.waitDeadline(started: start, limit: .seconds(3), adStarted: nil, adEnded: nil)
+        #expect(deadline == start + .seconds(3))
+    }
+
+    @Test func waitsThroughAnAdUpToTheCap() {
+        let adStarted = start + .seconds(1)
+        let during = SpotifyBridge.waitDeadline(started: start, limit: .seconds(3), adStarted: adStarted, adEnded: nil)
+        #expect(during == adStarted + SpotifyBridge.adWait)
+    }
+
+    @Test func givesTheSongTheLimitAgainOnceTheAdEnds() {
+        let adStarted = start + .seconds(1)
+        let after = SpotifyBridge.waitDeadline(
+            started: start, limit: .seconds(3), adStarted: adStarted, adEnded: adStarted + .seconds(30)
+        )
+        #expect(after == adStarted + .seconds(33))
+        // An ad that ran past the cap gets no more than the limit after it.
+        let late = SpotifyBridge.waitDeadline(
+            started: start, limit: .seconds(3), adStarted: adStarted, adEnded: adStarted + .seconds(90)
+        )
+        #expect(late == adStarted + SpotifyBridge.adWait + .seconds(3))
+    }
+
+    @Test func putsBackBothShuffleAndRepeat() {
+        let script = SpotifyBridge.restoreScript(.init(shuffling: false, repeating: true))
+        #expect(script == "set shuffling to false\nset repeating to true")
+    }
+}
+
 struct SpotifyRelayTests {
     private let songs = [
         "spotify:track:46rkcCiXR478qcWERtneL7",

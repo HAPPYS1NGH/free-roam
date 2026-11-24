@@ -18,6 +18,11 @@ enum SpotifyURI {
         uri.wholeMatch(of: /spotify:track:[0-9A-Za-z]{22}/) != nil
     }
 
+    /// An ad, which a free account plays between songs and before a tune.
+    static func isAd(_ uri: String) -> Bool {
+        uri.hasPrefix("spotify:ad:")
+    }
+
     /// Track covers come from Spotify's image host and nowhere else.
     static func isTrustedArtwork(_ url: URL) -> Bool {
         url.scheme == "https" && url.host() == "i.scdn.co"

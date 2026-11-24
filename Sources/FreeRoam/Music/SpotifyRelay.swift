@@ -85,7 +85,7 @@ final class SpotifyRelay {
     /// URI, and a pause posts Paused with the same one. Ads play between
     /// songs on a free account, and the queued song follows them.
     nonisolated static func event(state: String?, trackID: String?, airing: Airing) -> Event {
-        guard state == "Playing", let trackID, !trackID.hasPrefix("spotify:ad:") else { return .ignored }
+        guard state == "Playing", let trackID, !SpotifyURI.isAd(trackID) else { return .ignored }
         let next = airing.uris[airing.nextIndex]
         if trackID == airing.uris[airing.index] { return trackID == next ? .sameSongAgain : .ignored }
         return trackID == next ? .advanced : .otherTrack

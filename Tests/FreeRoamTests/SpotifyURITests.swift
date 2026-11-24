@@ -23,6 +23,12 @@ struct SpotifyURITests {
         #expect(!SpotifyURI.isTrack(uri))
     }
 
+    @Test func tellsAdsFromSongs() {
+        #expect(SpotifyURI.isAd("spotify:ad:000000012bd5e4de"))
+        #expect(!SpotifyURI.isAd("spotify:track:4HCOHRCSQelz2GPX8iTamO"))
+        #expect(!SpotifyURI.isAd(""))
+    }
+
     @Test func downloadsArtworkOnlyFromSpotifysImageHost() throws {
         #expect(SpotifyURI.isTrustedArtwork(try #require(URL(string: "https://i.scdn.co/image/ab67616d0000b273"))))
         #expect(!SpotifyURI.isTrustedArtwork(try #require(URL(string: "http://i.scdn.co/image/x"))))
