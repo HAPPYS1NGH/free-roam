@@ -109,6 +109,8 @@ private struct AppCard: View {
             return "macOS remembers a no, so only System Settings can let Free Roam control \(app.name) now."
         case .notInstalled:
             return "Install the \(app == .spotify ? "Spotify desktop app" : "Music app") to play your stations in it."
+        case .unanswered:
+            return "macOS didn't answer. Switch on \(app.name) for Free Roam in Privacy & Security under Automation."
         case .allowed, .notAsked, .asking:
             return "Plays your playlists in \(app.name) and turns it down while the wheel is open."
         }
@@ -138,6 +140,11 @@ private struct AppCard: View {
                 .accessibilityLabel("Open System Settings to let Free Roam control \(app.name)")
         case .notInstalled:
             Text("Not installed").foregroundStyle(.secondary)
+        case .unanswered:
+            Text("No answer").foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button("Open Settings…", action: allow)
+                .accessibilityLabel("Open System Settings to let Free Roam control \(app.name)")
         }
     }
 }

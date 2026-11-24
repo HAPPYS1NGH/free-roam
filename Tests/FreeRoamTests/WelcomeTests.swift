@@ -34,6 +34,24 @@ struct WelcomeTests {
         #expect(WelcomeModel.status(.unknown(-1), lastAnswer: true, isInstalled: true) == .allowed)
     }
 
+    /// 0.1.0 had no choice of app, so its users see it once, even after
+    /// Don't Show This Again or with Music allowed.
+    @Test func upgradersSeeTheChoiceOfAppOnce() {
+        for dontShowAgain in [false, true] {
+            for allowed in [false, true] {
+                #expect(WelcomeModel.shouldShow(dontShowAgain: dontShowAgain, pickedAppAllowed: allowed, appChosen: false))
+            }
+        }
+        #expect(!WelcomeModel.shouldShow(dontShowAgain: true, pickedAppAllowed: false, appChosen: true))
+    }
+
+    /// An Allow that macOS didn't answer points to System Settings.
+    @Test func anAllowWithoutAnAnswerSaysSo() {
+        #expect(WelcomeModel.status(.unknown(-1), lastAnswer: false, isInstalled: true, askedWithoutAnswer: true) == .unanswered)
+        #expect(WelcomeModel.status(.unknown(-1), lastAnswer: false, isInstalled: true) == .notAsked)
+        #expect(WelcomeModel.status(.allowed, lastAnswer: false, isInstalled: true, askedWithoutAnswer: true) == .allowed)
+    }
+
     /// There's nothing to ask, whatever was answered before it went.
     @Test func anAppThatIsntInstalledSaysSo() {
         for permission in [MusicPermission.allowed, .denied, .notAsked, .musicNotRunning] {

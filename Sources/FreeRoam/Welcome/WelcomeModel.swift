@@ -15,6 +15,8 @@ enum AppControlStatus: Equatable, Sendable {
     case notInstalled
     /// The app is launching, or macOS's prompt is up.
     case asking
+    /// Allow got no answer from macOS, so only System Settings can say.
+    case unanswered
 }
 
 /// What the welcome window shows: the app you play from, whether Free Roam
@@ -32,6 +34,8 @@ final class WelcomeModel {
     }
 
     @ObservationIgnored private var permissions: [MusicApp: MusicPermission] = [:]
+    /// Apps that Allow asked and macOS gave no answer for.
+    @ObservationIgnored private var unanswered: Set<MusicApp> = []
     @ObservationIgnored private var askingTask: Task<Void, Never>?
     @ObservationIgnored private let stations: StationList
     @ObservationIgnored private let selectApp: @MainActor (MusicApp) -> Void
@@ -58,27 +62,39 @@ final class WelcomeModel {
     /// Shown at launch unless you chose Don't Show This Again or Free Roam
     /// may control the app you play from. The cinematic backdrop is optional,
     /// so it doesn't count. Closing the window any other way leaves it to
-    /// show at the next launch.
-    nonisolated static func shouldShow(dontShowAgain: Bool, pickedAppAllowed: Bool) -> Bool {
-        !dontShowAgain && !pickedAppAllowed
+    /// show at the next launch. Anyone who set up 0.1.0 never had the choice
+    /// of Spotify, so they see it once whatever they chose then.
+    nonisolated static func shouldShow(dontShowAgain: Bool, pickedAppAllowed: Bool, appChosen: Bool = true) -> Bool {
+        !appChosen || (!dontShowAgain && !pickedAppAllowed)
     }
 
     /// An app only says whether Free Roam may control it while it's running,
     /// so otherwise its last answer stands. Without that, the window would
     /// come back at every launch with the app closed. A no from before can't
     /// be told from no answer until the app runs, so both read as not asked.
-    nonisolated static func status(_ permission: MusicPermission, lastAnswer: Bool, isInstalled: Bool) -> AppControlStatus {
+    /// `askedWithoutAnswer` is for an Allow that macOS gave no answer to.
+    nonisolated static func status(
+        _ permission: MusicPermission, lastAnswer: Bool, isInstalled: Bool, askedWithoutAnswer: Bool = false
+    ) -> AppControlStatus {
         guard isInstalled else { return .notInstalled }
         return switch permission {
         case .allowed: .allowed
         case .denied: .denied
         case .notAsked: .notAsked
-        case .musicNotRunning, .unknown: lastAnswer ? .allowed : .notAsked
+        case .musicNotRunning, .unknown:
+            askedWithoutAnswer ? .unanswered : lastAnswer ? .allowed : .notAsked
         }
     }
 
     var shouldShow: Bool {
-        Self.shouldShow(dontShowAgain: dontShowAgain, pickedAppAllowed: checked[picked] == .allowed)
+        Self.shouldShow(dontShowAgain: dontShowAgain, pickedAppAllowed: checked[picked] == .allowed, appChosen: MusicApp.hasBeenChosen)
+    }
+
+    /// For when the window closes: you've seen the choice, so the app it
+    /// had picked is now yours, and an upgrade from 0.1.0 doesn't ask again.
+    func keepPickedApp() {
+        guard !MusicApp.hasBeenChosen else { return }
+        selectApp(picked)
     }
 
     /// Checks every permission again without prompting, as when you come
@@ -101,7 +117,7 @@ final class WelcomeModel {
     /// Asks macOS to let Free Roam control `app`, or opens System Settings
     /// when it already said no. One app is asked at a time.
     func allow(_ app: MusicApp) {
-        guard permissions[app] != .denied else {
+        guard permissions[app] != .denied, !unanswered.contains(app) else {
             PrivacyPane.automation.open()
             return
         }
@@ -134,14 +150,14 @@ final class WelcomeModel {
     private func ask(_ app: MusicApp) async throws {
         let bridge = app.bridge
         if !bridge.isRunning { try await bridge.openHidden() }
-        update(app, to: try await bridge.permissionOnceStarted())
+        update(app, to: try await bridge.permissionOnceStarted(), asked: true)
         try Task.checkCancellation()
         switch permissions[app] {
         case .denied:
             PrivacyPane.automation.open()
             return
         case .notAsked:
-            update(app, to: await bridge.requestPermission())
+            update(app, to: await bridge.requestPermission(), asked: true)
             try Task.checkCancellation()
         default:
             break
@@ -162,11 +178,18 @@ final class WelcomeModel {
         PrivacyPane.screenRecording.open()
     }
 
-    private func update(_ app: MusicApp, to permission: MusicPermission) {
+    /// `asked` is true when Allow asked, so no answer can be told apart from
+    /// an app that was closed.
+    private func update(_ app: MusicApp, to permission: MusicPermission, asked: Bool = false) {
         permissions[app] = permission
+        if case .unknown = permission, asked { unanswered.insert(app) }
+        if permission.isAllowed != nil { unanswered.remove(app) }
         // The bridge has already recorded the answer, if the app gave one.
         let isInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bridge.bundleID) != nil
-        let status = Self.status(permission, lastAnswer: MusicPermissionMemory.lastAnswer(for: app), isInstalled: isInstalled)
+        let status = Self.status(
+            permission, lastAnswer: MusicPermissionMemory.lastAnswer(for: app), isInstalled: isInstalled,
+            askedWithoutAnswer: unanswered.contains(app)
+        )
         guard status != checked[app] else { return }
         checked[app] = status
         log.notice("""
