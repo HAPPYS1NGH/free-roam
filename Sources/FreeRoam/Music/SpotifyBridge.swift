@@ -207,6 +207,10 @@ enum SpotifyBridge: MusicAppBridge {
             tunedWithTool.withLock { $0 = false }
             return false
         }
+        // The tool plays without Automation, but seeking, pausing and the
+        // volume dip all need it, so a song Free Roam couldn't then control
+        // never starts.
+        try await requirePermission()
         do {
             try await SpotifyCLI.clearQueue()
             try await SpotifyCLI.play(uri)
@@ -226,6 +230,17 @@ enum SpotifyBridge: MusicAppBridge {
         }
         tunedWithTool.withLock { $0 = true }
         return true
+    }
+
+    /// Throws `notPermitted` unless Free Roam may control Spotify. Not yet
+    /// asked, macOS's prompt shows, as it would for the first script.
+    private static func requirePermission() async throws {
+        var answer = permission()
+        if answer == .notAsked { answer = await requestPermission() }
+        guard answer == .allowed else {
+            log.error("Not playing through Spotify's command-line tool: Automation is \(answer.label, privacy: .public)")
+            throw MusicBridgeError.notPermitted
+        }
     }
 
     /// The fallback for when `play(playlistID:track:)` doesn't reach its
