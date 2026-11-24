@@ -191,12 +191,15 @@ enum MusicBridge {
         // empty list: a library with no playlists of your own, or only
         // folders. Apple Music playlists added to the library are
         // subscription playlists, which aren't listed, because a station
-        // plays a user playlist's tracks by number.
+        // plays a user playlist's tracks by number. A Music that has only
+        // just started may not have loaded its library, and an empty answer
+        // then would hide every station, so that counts as not answering yet.
         try await run("""
             try
                 set playlistIDs to persistent ID of every user playlist whose special kind is none
                 set playlistNames to name of every user playlist whose special kind is none
             on error number \(errAENoSuchObject)
+                if not (exists library playlist 1) then error "The library hasn't loaded yet" number \(connectionInvalid)
                 return {{}, {}}
             end try
             return {playlistIDs, playlistNames}
