@@ -29,7 +29,8 @@ struct StationsSettingsView: View {
             removeMissing: stations.removeMissingStations,
             requestLogo: details.requestLogo,
             cancelLogo: details.cancelLogo,
-            reload: stations.loadLaunchingMusic
+            reload: stations.loadLaunchingMusic,
+            openApp: { Self.bringToFront(stations.app) }
         )
         // Listing every playlist needs Music, so it opens in the background.
         .onAppear { stations.loadLaunchingMusic() }
@@ -42,10 +43,26 @@ struct StationsSettingsView: View {
     }
 
     private var phase: StationPicker.Phase {
-        if stations.library != nil { return .ready }
-        guard let error = stations.loadError else { return .loading }
-        if case MusicBridgeError.notPermitted = error { return .denied }
-        return .failed(error.localizedDescription)
+        Self.phase(hasLibrary: stations.library != nil, loadError: stations.loadError)
+    }
+
+    /// Being refused or signed out wins over playlists that loaded before,
+    /// since they can't play now. Any other failure leaves the last list up.
+    nonisolated static func phase(hasLibrary: Bool, loadError: (any Error)?) -> StationPicker.Phase {
+        switch loadError {
+        case MusicBridgeError.notPermitted?: return .denied
+        case MusicBridgeError.signedOut?: return .signedOut
+        default: break
+        }
+        if hasLibrary { return .ready }
+        guard let loadError else { return .loading }
+        return .failed(loadError.localizedDescription)
+    }
+
+    /// Opens the app if it's closed, in front, so you can sign in.
+    private static func bringToFront(_ app: MusicApp) {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bridge.bundleID) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 }
 
@@ -55,6 +72,8 @@ struct StationPicker: View {
         case loading
         /// Free Roam isn't allowed to control the app.
         case denied
+        /// Spotify is open with nobody signed in.
+        case signedOut
         case failed(String)
         case ready
     }
@@ -88,6 +107,7 @@ struct StationPicker: View {
     var requestLogo: (String) -> Void = { _ in }
     var cancelLogo: (String) -> Void = { _ in }
     var reload: () -> Void = {}
+    var openApp: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -115,6 +135,18 @@ struct StationPicker: View {
                     Text(message)
                 } actions: {
                     Button("Try Again", action: reload)
+                    useOtherAppButton
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .signedOut:
+                ContentUnavailableView {
+                    Label("Sign in to \(app.name)", systemImage: "person.crop.circle")
+                } description: {
+                    Text("\(app.name) is open, but nobody is signed in, so it has no playlists to list.")
+                } actions: {
+                    Button("Open \(app.name)", action: openApp)
+                        .keyboardShortcut(.defaultAction)
+                    Button("Check Again", action: reload)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready where library.isEmpty:
@@ -124,6 +156,7 @@ struct StationPicker: View {
                     Text("Your stations are \(app.name) playlists. Make one in \(app.name), then check again.")
                 } actions: {
                     Button("Check Again", action: reload)
+                    useOtherAppButton
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready:
@@ -131,6 +164,17 @@ struct StationPicker: View {
             }
         }
         .frame(minWidth: Self.minWidth, idealWidth: Self.minWidth, maxWidth: .infinity, minHeight: 480, idealHeight: 600, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// For someone who plays from the other app, such as a Spotify listener
+    /// whose Free Roam started on Music.
+    private var useOtherAppButton: some View {
+        let other = Self.otherApp(than: app)
+        return Button("Use \(other.name) Instead") { selectApp(other) }
+    }
+
+    nonisolated static func otherApp(than app: MusicApp) -> MusicApp {
+        app == .music ? .spotify : .music
     }
 
     private var isFull: Bool {

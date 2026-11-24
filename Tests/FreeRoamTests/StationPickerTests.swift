@@ -254,3 +254,40 @@ struct StationListPickerTests {
         #expect(!stations.isFull)
     }
 }
+
+/// Which state Settings' Stations tab shows.
+struct StationPickerPhaseTests {
+    private typealias Phase = StationPicker.Phase
+
+    private func phase(_ hasLibrary: Bool, _ error: MusicBridgeError?) -> Phase {
+        StationsSettingsView.phase(hasLibrary: hasLibrary, loadError: error)
+    }
+
+    @Test func loadsUntilTheListOrAnErrorArrives() {
+        #expect(phase(false, nil) == .loading)
+        #expect(phase(true, nil) == .ready)
+    }
+
+    /// Permission taken back after a load used to leave the old list up.
+    @Test func beingRefusedWinsOverAnEarlierList() {
+        #expect(phase(true, .notPermitted) == .denied)
+        #expect(phase(false, .notPermitted) == .denied)
+    }
+
+    @Test func signedOutHasItsOwnState() {
+        #expect(phase(true, .signedOut) == .signedOut)
+        #expect(phase(false, .signedOut) == .signedOut)
+    }
+
+    /// Any other failure keeps the last list, which can still play.
+    @Test func otherFailuresOnlyShowWithoutAList() {
+        let error = MusicBridgeError.script(code: -1728, message: "Can't get playlists")
+        #expect(phase(true, error) == .ready)
+        #expect(phase(false, error) == .failed(error.localizedDescription))
+    }
+
+    @Test func offersTheOtherApp() {
+        #expect(StationPicker.otherApp(than: .music) == .spotify)
+        #expect(StationPicker.otherApp(than: .spotify) == .music)
+    }
+}
