@@ -173,16 +173,18 @@ extension SpotifyCLI {
 
     struct PlaylistPage: Decodable {
         struct Item: Decodable {
-            let type: String
-            let uri: String
-            let name: String
+            // Optional, so an episode or local file listed without one of
+            // these is dropped rather than failing the whole page.
+            let type: String?
+            let uri: String?
+            let name: String?
             let artists: [String]?
             let album: String?
         }
 
         let name: String
         let track_count: Int
-        let tracks: [Item]
+        let tracks: [Item]?
     }
 
     struct Lookup: Decodable {
@@ -248,20 +250,33 @@ extension SpotifyCLI {
                 "--limit", "\(playlistPageSize)", "--offset", "\(offset)",
             ], lane: .library)
             name = page.name
-            items += page.tracks
-            offset += playlistPageSize
-            // Unplayable songs leave a page short, so the count says when it's done.
-            guard offset < page.track_count, !page.tracks.isEmpty else { break }
+            items += page.tracks ?? []
+            guard let next = nextOffset(after: offset, pageSize: playlistPageSize, trackCount: page.track_count) else { break }
+            offset = next
         }
-        let songs = items.filter { $0.type == "track" && SpotifyURI.isTrack($0.uri) }
+        let songs = playable(items)
         var details = known
-        let missing = Array(Set(songs.map(\.uri)).subtracting(known.keys))
+        let missing = Array(Set(songs.compactMap(\.uri)).subtracting(known.keys))
         for start in stride(from: 0, to: missing.count, by: lookupBatch) {
             let batch = Array(missing[start..<min(start + lookupBatch, missing.count)])
             let lookup = try await decode(Lookup.self, ["lookup"] + batch + ["--fields", "duration"], lane: .library)
             details.merge(Self.details(in: lookup)) { _, new in new }
         }
         return (name, tracks(songs, details: details))
+    }
+
+    /// Where the next page of a playlist starts, or nil after the last one.
+    /// Spotify leaves out items it can't list, such as unplayable songs, so
+    /// a page can come back short or even empty with more after it. Only
+    /// the offset and the count say when it's done.
+    static func nextOffset(after offset: Int, pageSize: Int, trackCount: Int) -> Int? {
+        let next = offset + pageSize
+        return next < trackCount ? next : nil
+    }
+
+    /// The songs a station can play: no podcast episodes, ads or local files.
+    static func playable(_ items: [PlaylistPage.Item]) -> [PlaylistPage.Item] {
+        items.filter { $0.type == "track" && $0.uri.map(SpotifyURI.isTrack) == true }
     }
 
     static func details(in lookup: Lookup) -> [String: Details] {
@@ -278,10 +293,10 @@ extension SpotifyCLI {
     /// Songs without a length can't be put on a station's clock, so they're left out.
     static func tracks(_ songs: [PlaylistPage.Item], details: [String: Details]) -> [SpotifyTrack] {
         songs.compactMap { song in
-            guard let found = details[song.uri] else { return nil }
+            guard let uri = song.uri, let found = details[uri] else { return nil }
             return SpotifyTrack(
-                uri: song.uri,
-                title: song.name,
+                uri: uri,
+                title: song.name ?? "",
                 artist: (song.artists ?? []).joined(separator: ", "),
                 album: song.album ?? "",
                 duration: found.duration,

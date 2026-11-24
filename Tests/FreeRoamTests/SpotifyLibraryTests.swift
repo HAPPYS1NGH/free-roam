@@ -114,11 +114,38 @@ struct SpotifyCLITests {
               {"type":"track","uri":"spotify:track:3z9y6N0U84V1tAF0kaFylH","name":"Bullet","artists":[],"position":1}
             ]}
             """)
-        let tracks = SpotifyCLI.tracks(page.tracks, details: ["spotify:track:46rkcCiXR478qcWERtneL7": .init(duration: 182, artworkURL: nil)])
+        let tracks = SpotifyCLI.tracks(page.tracks ?? [], details: ["spotify:track:46rkcCiXR478qcWERtneL7": .init(duration: 182, artworkURL: nil)])
         #expect(tracks == [SpotifyTrack(
             uri: "spotify:track:46rkcCiXR478qcWERtneL7", title: "Shining Koka",
             artist: "Dilpreet Dhillon, Mehar Vaani", album: "Next Chapter", duration: 182, artworkURL: nil
         )])
+    }
+
+    @Test func pagesOnTheOffsetEvenWhenAPageCameBackShortOrEmpty() {
+        #expect(SpotifyCLI.nextOffset(after: 0, pageSize: 100, trackCount: 250) == 100)
+        #expect(SpotifyCLI.nextOffset(after: 200, pageSize: 100, trackCount: 250) == nil)
+        #expect(SpotifyCLI.nextOffset(after: 0, pageSize: 100, trackCount: 100) == nil)
+        #expect(SpotifyCLI.nextOffset(after: 0, pageSize: 100, trackCount: 0) == nil)
+    }
+
+    @Test func keepsOnlyPlayableSongsFromAMixedPlaylist() throws {
+        let page = try decode(SpotifyCLI.PlaylistPage.self, """
+            {"name":"Mixed","track_count":5,"tracks":[
+              {"type":"track","uri":"spotify:track:46rkcCiXR478qcWERtneL7","name":"Song"},
+              {"type":"episode","uri":"spotify:episode:4HCOHRCSQelz2GPX8iTamO","name":"Pod"},
+              {"type":"track","uri":"spotify:local:Justice::Flower:224","name":"Local"},
+              {"type":"local","name":"No URI"},
+              {"type":"track","uri":"spotify:track:3z9y6N0U84V1tAF0kaFylH"}
+            ]}
+            """)
+        let songs = SpotifyCLI.playable(page.tracks ?? [])
+        #expect(songs.compactMap(\.uri) == ["spotify:track:46rkcCiXR478qcWERtneL7", "spotify:track:3z9y6N0U84V1tAF0kaFylH"])
+    }
+
+    @Test func readsAnEmptyPlaylist() throws {
+        let page = try decode(SpotifyCLI.PlaylistPage.self, #"{"name":"Empty","track_count":0}"#)
+        #expect(SpotifyCLI.playable(page.tracks ?? []).isEmpty)
+        #expect(SpotifyCLI.nextOffset(after: 0, pageSize: 100, trackCount: page.track_count) == nil)
     }
 
     @Test func countsOnlyTheSongsAddedToTheQueue() throws {
