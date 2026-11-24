@@ -184,8 +184,9 @@ enum SpotifyBridge: MusicAppBridge {
 
     /// Plays `uri` through the tool, after taking out the songs queued for
     /// the last station. False when the tool isn't there or failed, for
-    /// AppleScript to play it instead.
-    private static func playWithTool(_ uri: String) async throws -> Bool {
+    /// AppleScript to play it instead. When `uri` is the playlist
+    /// `missingPlaylist` and the tool says it's gone, throws `playlistMissing`.
+    private static func playWithTool(_ uri: String, missingPlaylist: String? = nil) async throws -> Bool {
         guard SpotifyCLI.executable != nil else {
             tunedWithTool.withLock { $0 = false }
             return false
@@ -197,6 +198,8 @@ enum SpotifyBridge: MusicAppBridge {
             throw CancellationError()
         } catch MusicBridgeError.notRunning {
             throw MusicBridgeError.notRunning
+        } catch where missingPlaylist != nil && SpotifyCLI.saysMissing(error) {
+            throw MusicBridgeError.playlistMissing(missingPlaylist ?? "")
         } catch {
             log.error("Spotify's command-line tool couldn't play, so AppleScript will: \(String(describing: error), privacy: .public)")
             tunedWithTool.withLock { $0 = false }
@@ -222,7 +225,7 @@ enum SpotifyBridge: MusicAppBridge {
             set repeating to true
             return not alreadyOnAir
             """) { $0.booleanValue }
-        if try await !playWithTool(SpotifyURI.playlist(playlistID)) {
+        if try await !playWithTool(SpotifyURI.playlist(playlistID), missingPlaylist: playlistID) {
             await SpotifyWindow.keepHidden(for: SpotifyWindow.playWatch)
             try await run("play track \"\(SpotifyURI.playlist(playlistID))\"") { _ in }
         }

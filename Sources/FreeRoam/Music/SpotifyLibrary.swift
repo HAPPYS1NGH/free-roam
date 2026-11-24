@@ -102,7 +102,16 @@ final class SpotifyLibrary {
         let reading = Task { try await SpotifyCLI.playlist(id: id, known: known) }
         reads[id] = reading
         defer { reads[id] = nil }
-        let (name, tracks) = try await reading.value
+        let name: String
+        let tracks: [SpotifyTrack]
+        do {
+            (name, tracks) = try await reading.value
+        } catch MusicBridgeError.playlistMissing(let missing) {
+            // Deleted in Spotify, so its saved songs mustn't keep it on air.
+            playlists.removeAll { $0.id == missing }
+            save()
+            throw MusicBridgeError.playlistMissing(missing)
+        }
         if let index = playlists.firstIndex(where: { $0.id == id }) {
             playlists[index].tracks = tracks
             playlists[index].readAt = .now

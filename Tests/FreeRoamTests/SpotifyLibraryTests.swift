@@ -179,6 +179,23 @@ struct SpotifyCLITests {
         #expect(SpotifyCLI.indexesToRemove(in: queue, ours: []) == [])
     }
 
+    @Test func turnsAnAnswerItCantReadIntoAClearError() {
+        #expect(throws: SpotifyCLI.Failure.unreadable) {
+            try SpotifyCLI.parse(SpotifyCLI.PlaylistPage.self, from: Data(#"{"title":"Renamed fields"}"#.utf8))
+        }
+        #expect(throws: SpotifyCLI.Failure.unreadable) {
+            try SpotifyCLI.parse(SpotifyCLI.LibraryPage.self, from: Data("Logged in: yes".utf8))
+        }
+        #expect(SpotifyCLI.Failure.missing.errorDescription?.contains("newer") == false)
+    }
+
+    @Test func tellsADeletedPlaylistFromOtherFailures() {
+        #expect(SpotifyCLI.saysMissing(SpotifyCLI.Failure.failed("playlist get failed: Playlist not found")))
+        #expect(SpotifyCLI.saysMissing(SpotifyCLI.Failure.failed("playlist get failed: HTTP 404")))
+        #expect(!SpotifyCLI.saysMissing(SpotifyCLI.Failure.failed("playlist get failed: client connection failed")))
+        #expect(!SpotifyCLI.saysMissing(MusicBridgeError.notRunning))
+    }
+
     @Test func tellsSpotifyNotRunningFromOtherFailures() {
         #expect(SpotifyCLI.failure(message: "Spotify desktop client is not running") as? MusicBridgeError == .notRunning)
         #expect(SpotifyCLI.failure(message: "playlist get failed: client connection failed") as? SpotifyCLI.Failure

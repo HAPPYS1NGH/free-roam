@@ -15,13 +15,18 @@ private let log = Logger(subsystem: "com.happys1ngh.freeroam", category: "music"
 /// Spotify is running.
 enum SpotifyCLI {
     enum Failure: LocalizedError, Equatable {
-        /// This Spotify has no tool, or not one Spotify signed.
+        /// This Spotify has no tool, or not one Spotify signed. Older
+        /// versions never had it, and a newer one could drop it.
         case missing
+        /// The tool answered with JSON Free Roam can't read, as a changed
+        /// tool would.
+        case unreadable
         case failed(String)
 
         var errorDescription: String? {
             switch self {
-            case .missing: "Free Roam needs a newer Spotify to find your playlists. Update Spotify, then try again."
+            case .missing: "This copy of Spotify doesn't have the command-line tool Free Roam reads your playlists with."
+            case .unreadable: "This version of Spotify answered in a way Free Roam doesn't understand yet."
             case .failed(let message): "Spotify said: \(message)"
             }
         }
@@ -93,7 +98,16 @@ enum SpotifyCLI {
 
     static func decode<Value: Decodable>(_ type: Value.Type, _ arguments: [String], lane: Lane) async throws -> Value {
         let output = try await run(arguments + ["--format", "json"], lane: lane)
-        return try JSONDecoder().decode(type, from: output)
+        return try parse(type, from: output)
+    }
+
+    static func parse<Value: Decodable>(_ type: Value.Type, from output: Data) throws -> Value {
+        do {
+            return try JSONDecoder().decode(type, from: output)
+        } catch let error as DecodingError {
+            log.error("Couldn't read the answer of Spotify's command-line tool: \(String(describing: error), privacy: .public)")
+            throw Failure.unreadable
+        }
     }
 
     private static func runNow(_ tool: URL, _ arguments: [String]) throws -> Data {
@@ -149,6 +163,15 @@ enum SpotifyCLI {
     static func failure(message: String) -> any Error {
         if message.localizedCaseInsensitiveContains("not running") { return MusicBridgeError.notRunning }
         return Failure.failed(message.isEmpty ? "Spotify's command-line tool failed" : message)
+    }
+
+    /// Whether a failed `playlist get` or `play` says the playlist is gone.
+    /// The tool passes on the app's own words, so this matches the usual ones.
+    static func saysMissing(_ error: any Error) -> Bool {
+        guard case Failure.failed(let message) = error else { return false }
+        return ["not found", "404", "doesn't exist", "does not exist", "no such"].contains {
+            message.localizedCaseInsensitiveContains($0)
+        }
     }
 }
 
@@ -245,10 +268,15 @@ extension SpotifyCLI {
         var items: [PlaylistPage.Item] = []
         var offset = 0
         while true {
-            let page = try await decode(PlaylistPage.self, [
-                "playlist", "get", SpotifyURI.playlist(id),
-                "--limit", "\(playlistPageSize)", "--offset", "\(offset)",
-            ], lane: .library)
+            let page: PlaylistPage
+            do {
+                page = try await decode(PlaylistPage.self, [
+                    "playlist", "get", SpotifyURI.playlist(id),
+                    "--limit", "\(playlistPageSize)", "--offset", "\(offset)",
+                ], lane: .library)
+            } catch where saysMissing(error) {
+                throw MusicBridgeError.playlistMissing(id)
+            }
             name = page.name
             items += page.tracks ?? []
             guard let next = nextOffset(after: offset, pageSize: playlistPageSize, trackCount: page.track_count) else { break }
