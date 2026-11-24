@@ -29,7 +29,8 @@ struct GeneralSettingsTests {
             )),
             ("checking-for-updates", GeneralSettingsContent(previews: previews, backdropOn: true, canCheckForUpdates: false)),
             ("no-updates", GeneralSettingsContent(previews: previews, backdropOn: false, updatesAvailable: false)),
-            ("no-bundle", GeneralSettingsContent(previews: nil, backdropOn: false, updatesAvailable: false)),
+            ("no-bundle", GeneralSettingsContent(previews: nil, backdropOn: false, updatesAvailable: false, version: nil)),
+            ("version", GeneralSettingsContent(previews: previews, backdropOn: false, version: "Version 0.2.0 (build 212)")),
         ]
     }
 
@@ -57,6 +58,12 @@ struct GeneralSettingsTests {
         let withUpdates = height(GeneralSettingsContent(previews: previews, backdropOn: false))
         let without = height(GeneralSettingsContent(previews: previews, backdropOn: false, updatesAvailable: false))
         #expect(without < withUpdates - 40, "\(without) vs \(withUpdates)")
+    }
+
+    @Test func saysTheVersionAndBuild() {
+        #expect(GeneralSettingsContent.versionText(short: "0.2.0", build: "212") == "Version 0.2.0 (build 212)")
+        #expect(GeneralSettingsContent.versionText(short: "0.2.0", build: nil) == "Version 0.2.0")
+        #expect(GeneralSettingsContent.versionText(short: nil, build: "212") == nil)
     }
 
     /// Saves each state as a PNG for review. Set `SETTINGS_RENDERS` to a

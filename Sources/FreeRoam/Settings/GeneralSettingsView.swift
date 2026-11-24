@@ -54,6 +54,21 @@ struct GeneralSettingsContent: View {
     var setChecksForUpdatesAutomatically: (Bool) -> Void = { _ in }
     var canCheckForUpdates = true
     var checkForUpdates: () -> Void = {}
+    /// Nil without the bundle, as in `swift run`.
+    var version = GeneralSettingsContent.bundledVersion
+
+    /// So testers can say which build they're running.
+    static let bundledVersion = versionText(
+        short: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    )
+
+    /// "Version 0.2.0 (build 212)". Nil without a version.
+    nonisolated static func versionText(short: String?, build: String?) -> String? {
+        guard let short else { return nil }
+        guard let build, build != short else { return "Version \(short)" }
+        return "Version \(short) (build \(build))"
+    }
 
     var body: some View {
         Form {
@@ -76,6 +91,13 @@ struct GeneralSettingsContent: View {
                             .disabled(!canCheckForUpdates)
                             .accessibilityLabel("Check for updates now")
                     }
+                }
+            }
+            if let version {
+                Section {
+                    Text(version)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
             }
         }
