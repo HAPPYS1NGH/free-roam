@@ -16,8 +16,7 @@ struct Track: Hashable, Sendable {
     let title: String
     let artist: String
     let album: String
-    /// Seconds. Tracks with no length, such as missing files, and tracks
-    /// Music can't play count as 0, so a station skips them.
+    /// Seconds. Tracks with no length, such as missing files, count as 0.
     let duration: TimeInterval
 }
 
@@ -207,16 +206,14 @@ enum MusicBridge {
     }
 
     /// Each track's length in seconds, in playlist order. Tracks with no
-    /// length, such as missing files, and tracks Music can't play count as 0.
+    /// length, such as missing files, count as 0.
     static func trackDurations(playlistID: String) async throws -> [TimeInterval] {
         // Music can't get `every track` of an empty playlist (-1728), so it's
         // counted first.
         try await run(playlist: playlistID, """
-            if (count of tracks of thePlaylist) is 0 then return {{}, {}}
-            set trackDurations to duration of every track of thePlaylist
-            \(playabilityScript)
-            return {trackDurations, playability}
-            """, parse: parsePlayableDurations)
+            if (count of tracks of thePlaylist) is 0 then return {}
+            return duration of every track of thePlaylist
+            """, parse: parseDurations)
     }
 
     /// Every track of a playlist, in playlist order, for the caption and the
@@ -228,35 +225,8 @@ enum MusicBridge {
             set trackArtists to artist of every track of thePlaylist
             set trackAlbums to album of every track of thePlaylist
             set trackDurations to duration of every track of thePlaylist
-            \(playabilityScript)
-            return {trackTitles, trackArtists, trackAlbums, trackDurations, playability}
+            return {trackTitles, trackArtists, trackAlbums, trackDurations}
             """, parse: parseTracks)
-    }
-
-    /// Sets `playability` to what `parsePlayability` needs to tell which
-    /// tracks of a non-empty `thePlaylist` Music can play. `location` only
-    /// reads for file tracks, and `every file track` of a playlist without
-    /// one throws -1728, so file tracks are read on their own and matched
-    /// by database ID. Any error but a timeout leaves it empty, and every
-    /// track counts as playable.
-    private static var playabilityScript: String {
-        """
-        try
-            set trackKinds to class of every track of thePlaylist
-            set cloudStates to cloud status of every track of thePlaylist
-            set trackIDs to database ID of every track of thePlaylist
-            set fileIDs to {}
-            set fileLocations to {}
-            if (count of file tracks of thePlaylist) > 0 then
-                set fileIDs to database ID of every file track of thePlaylist
-                set fileLocations to location of every file track of thePlaylist
-            end if
-            set playability to {trackKinds, cloudStates, trackIDs, fileIDs, fileLocations}
-        on error errText number errNumber
-            if errNumber is \(errAETimeout) then error errText number errNumber
-            set playability to {}
-        end try
-        """
     }
 
     /// How many tracks Settings reads the albums of, to pick a playlist's
@@ -663,82 +633,20 @@ enum MusicBridge {
         }
     }
 
-    /// Reads the `{durations, playability}` pair returned by
-    /// `trackDurations(playlistID:)`.
-    static func parsePlayableDurations(_ result: NSAppleEventDescriptor) -> [TimeInterval] {
-        let durations = result.atIndex(1).map(parseDurations) ?? []
-        return zeroingUnplayable(durations, playability: result.atIndex(2))
-    }
-
-    /// Reads the `{titles, artists, albums, durations, playability}` lists
-    /// returned by `tracks(playlistID:)`.
+    /// Reads the `{titles, artists, albums, durations}` lists returned by `tracks(playlistID:)`.
     static func parseTracks(_ result: NSAppleEventDescriptor) -> [Track] {
         let titles = strings(in: result.atIndex(1))
         let artists = strings(in: result.atIndex(2))
         let albums = strings(in: result.atIndex(3))
-        let durations = zeroingUnplayable(result.atIndex(4).map(parseDurations) ?? [], playability: result.atIndex(5))
+        let durations = result.atIndex(4).map(parseDurations) ?? []
         let count = min(titles.count, artists.count, albums.count, durations.count)
         return (0..<count).map { index in
             Track(title: titles[index], artist: artists[index], album: albums[index], duration: durations[index])
         }
     }
 
-    private static func zeroingUnplayable(_ durations: [TimeInterval], playability: NSAppleEventDescriptor?) -> [TimeInterval] {
-        let playable = parsePlayability(playability, count: durations.count)
-        return zip(durations, playable).map { $1 ? $0 : 0 }
-    }
-
-    /// Reads the `{classes, cloud statuses, database IDs, file track IDs,
-    /// file track locations}` lists `playabilityScript` sets, into whether
-    /// each of `count` tracks can play. A track missing from the lists
-    /// counts as playable, because Music couldn't say.
-    static func parsePlayability(_ playability: NSAppleEventDescriptor?, count: Int) -> [Bool] {
-        guard let playability, playability.numberOfItems == 5,
-              let kinds = playability.atIndex(1), let statuses = playability.atIndex(2),
-              let trackIDs = playability.atIndex(3), let fileIDs = playability.atIndex(4),
-              let locations = playability.atIndex(5)
-        else { return Array(repeating: true, count: count) }
-        var withFiles = Set<Int32>()
-        for index in 0..<min(fileIDs.numberOfItems, locations.numberOfItems) {
-            guard let location = locations.atIndex(index + 1), !isMissingValue(location),
-                  let id = fileIDs.atIndex(index + 1)?.int32Value
-            else { continue }
-            withFiles.insert(id)
-        }
-        return (0..<count).map { index in
-            guard let kind = kinds.atIndex(index + 1)?.typeCodeValue,
-                  let status = statuses.atIndex(index + 1),
-                  let id = trackIDs.atIndex(index + 1)?.int32Value
-            else { return true }
-            // A track with no cloud status reads it as missing value.
-            let cloudStatus = isMissingValue(status) ? fourCharCode("kUnk") : status.enumCodeValue
-            return isPlayable(kind: kind, cloudStatus: cloudStatus, hasFile: withFiles.contains(id))
-        }
-    }
-
-    /// Whether Music can play a track of class `kind`, with its `cloud
-    /// status`, and whether its file is on this Mac. Codes are Music's, from
-    /// its scripting dictionary. A track that's only in iCloud or Apple
-    /// Music plays when Music can stream it, which `cloud status` says,
-    /// though not whether you still subscribe. Classes a user playlist
-    /// doesn't hold count as playable rather than guessed at.
-    static func isPlayable(kind: OSType, cloudStatus: OSType, hasFile: Bool) -> Bool {
-        // No longer available, and preadded albums not yet out.
-        if [fourCharCode("kRev"), fourCharCode("kPrR")].contains(cloudStatus) { return false }
-        switch kind {
-        case fourCharCode("cURT"):
-            return true
-        case fourCharCode("cFlT"), fourCharCode("cShT"):
-            // Purchased, matched, uploaded and Apple Music tracks stream.
-            let streams = ["kPur", "kMat", "kUpl", "kSub"].map(fourCharCode)
-            return hasFile || streams.contains(cloudStatus)
-        default:
-            return true
-        }
-    }
-
-    /// The four-character code Apple Events use for `code`, such as a class
-    /// or enumerator in Music's scripting dictionary.
+    /// The four-character code Apple Events use for `code`, such as an
+    /// enumerator in Music's scripting dictionary.
     static func fourCharCode(_ code: String) -> OSType {
         code.utf8.reduce(0) { $0 << 8 | OSType($1) }
     }
@@ -761,12 +669,15 @@ enum MusicBridge {
 
     /// Sets `thePlaylist` to the playlist with `id`, or raises
     /// `playlistMissingError` when Music has none, rather than the -1728 any
-    /// other missing object raises.
+    /// other missing object raises. A Music that has only just started may
+    /// not have loaded its library, and calling its playlists gone then
+    /// would hide them, so that counts as not answering yet.
     private static func findPlaylist(_ id: String) -> String {
         """
         try
             set thePlaylist to first user playlist whose persistent ID is "\(id)"
         on error number \(errAENoSuchObject)
+            if not (exists library playlist 1) then error "The library hasn't loaded yet" number \(connectionInvalid)
             error "There's no playlist \(id)." number \(playlistMissingError)
         end try
         """
