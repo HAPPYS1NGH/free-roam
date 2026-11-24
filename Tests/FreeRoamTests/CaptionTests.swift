@@ -47,7 +47,23 @@ struct CaptionTests {
 
     @Test func saysWhenThereIsNothingToPlay() {
         let caption = CaptionLines(station: station, tracks: [], at: Broadcast.epoch)
-        #expect([caption.station, caption.artist, caption.title] == ["Late Night", "", "No songs"])
+        #expect([caption.station, caption.artist, caption.title] == ["Late Night", "", "No songs in Late Night"])
+    }
+
+    @Test func aNoticeTakesTheTracksPlace() {
+        let caption = CaptionLines(station: station, tracks: tracks, notice: "Allow Free Roam to control Spotify", at: Broadcast.epoch)
+        #expect([caption.station, caption.artist, caption.title] == ["Late Night", "", "Allow Free Roam to control Spotify"])
+
+        let empty = CaptionLines(station: nil, tracks: nil, notice: CaptionLines.noStations, at: Broadcast.epoch)
+        #expect([empty.station, empty.artist, empty.title] == ["Radio Off", "", "Add stations in Settings"])
+    }
+
+    @Test func saysWhyATuneFailed() {
+        #expect(RadioWheelModel.notice(for: MusicBridgeError.notPermitted, station: "Late Night", app: .spotify)
+            == "Allow Free Roam to control Spotify")
+        #expect(RadioWheelModel.notice(for: MusicBridgeError.playlistMissing("X"), station: "Late Night", app: .music)
+            == "Late Night isn't in Music anymore")
+        #expect(RadioWheelModel.notice(for: MusicBridgeError.notRunning, station: "Late Night", app: .music) == nil)
     }
 
     @Test(arguments: [

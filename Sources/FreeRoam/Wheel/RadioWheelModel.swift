@@ -84,6 +84,10 @@ final class RadioWheelModel {
     /// Where Music was at the last press, so the caption names the track
     /// Music is playing. Nil after a tune, until the next press asks again.
     private(set) var nowPlaying: NowPlaying?
+    /// Why the last tune didn't play, shown in the caption until the
+    /// highlight moves or another tune starts. A tune that fails after the
+    /// wheel closed says so at the next open.
+    private(set) var notice: String?
     @ObservationIgnored private var playingRead: Task<Void, Never>?
     /// Tunes whose commands haven't reached Music yet, or that launched Music
     /// and haven't checked it's still playing.
@@ -275,6 +279,7 @@ final class RadioWheelModel {
         guard slot != highlighted else { return }
         highlighted = slot
         picked = true
+        notice = nil
         sounds.play(.hover)
         dwellTimer?.cancel()
         let delay = style.behaviour.dwellMs
@@ -295,6 +300,7 @@ final class RadioWheelModel {
         tuning?.cancel()
         tunedID = nil
         nowPlaying = nil
+        notice = nil
         relay.airing = nil
         // The new app can have fewer stations, and the caption reads the
         // highlighted slot from them, so it goes back to Radio Off first.
@@ -374,6 +380,7 @@ final class RadioWheelModel {
         // The old station's track stopping as the new one starts isn't an end.
         relay.airing = nil
         nowPlaying = nil
+        notice = nil
         sounds.play(.retune)
         log.notice("Tuned to \(self.stationName(slot), privacy: .public), \(reason, privacy: .public)")
         tunesInFlight += 1
@@ -417,6 +424,7 @@ final class RadioWheelModel {
             guard tunedID == id else { return }
             // A station with nothing to play is dead air, like Radio Off.
             guard durations.contains(where: { $0 > 0 }) else {
+                notice = CaptionLines.noSongs(in: stationName(id: id))
                 try await MusicApp.bridge.pause()
                 details.reloadIfChanged(id, trackCount: durations.count)
                 log.notice("Playlist \(id, privacy: .public) has no tracks to play, so Music is paused")
@@ -432,8 +440,33 @@ final class RadioWheelModel {
         } catch is CancellationError {
             log.notice("A newer pick replaced the tune to \(id ?? "Radio Off", privacy: .public)")
         } catch {
-            log.error("Couldn't tune Music: \(String(describing: error), privacy: .public)")
+            log.error("Couldn't tune \(MusicApp.current.name, privacy: .public): \(String(describing: error), privacy: .public)")
+            if let id { tuneFailed(id, with: error) }
         }
+    }
+
+    /// Says in the caption why a station didn't play, and leaves it untuned
+    /// so picking it again tries again. A playlist that's gone is hidden as
+    /// missing, as the next read of the app's playlists would.
+    private func tuneFailed(_ id: String, with error: any Error) {
+        guard tunedID == id, let text = Self.notice(for: error, station: stationName(id: id), app: MusicApp.current) else { return }
+        notice = text
+        tunedID = nil
+        relay.airing = nil
+        if case MusicBridgeError.playlistMissing = error { stationList.markMissing(id) }
+    }
+
+    /// Nil for a failure the caption has nothing useful to say about.
+    nonisolated static func notice(for error: any Error, station: String, app: MusicApp) -> String? {
+        switch error {
+        case MusicBridgeError.notPermitted: "Allow Free Roam to control \(app.name)"
+        case MusicBridgeError.playlistMissing: "\(station) isn't in \(app.name) anymore"
+        default: nil
+        }
+    }
+
+    private func stationName(id: String) -> String {
+        stations.first { $0.id == id }?.name ?? stationList.onWheel.first { $0.id == id }?.name ?? "This station"
     }
 
     /// Plays the track that's on air and seeks to where the clock is in it,
@@ -519,6 +552,7 @@ final class RadioWheelModel {
             log.notice("A newer pick replaced the next track of \(id, privacy: .public)")
         } catch {
             log.error("Couldn't play the next track of \(id, privacy: .public): \(String(describing: error), privacy: .public)")
+            tuneFailed(id, with: error)
         }
     }
 

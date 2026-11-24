@@ -21,7 +21,8 @@ struct RadioWheelView: View {
             presence: model.presence,
             logos: model.details.logos,
             tracks: model.details.tracks,
-            nowPlaying: model.nowPlaying
+            nowPlaying: model.nowPlaying,
+            notice: model.notice
         )
     }
 
@@ -45,6 +46,8 @@ struct RadioWheelContent: View {
     let logos: [String: CGImage]
     let tracks: [String: [Track]]
     var nowPlaying: NowPlaying?
+    /// Why the last tune didn't play, until the highlight moves.
+    var notice: String?
 
     var body: some View {
         GeometryReader { proxy in
@@ -100,7 +103,8 @@ struct RadioWheelContent: View {
 
     private func caption(at date: Date) -> CaptionLines {
         let station = highlighted == 0 ? nil : stations[highlighted - 1]
-        return CaptionLines(station: station, tracks: station.flatMap { tracks[$0.id] }, nowPlaying: nowPlaying, at: date)
+        let notice = notice ?? (stations.isEmpty ? CaptionLines.noStations : nil)
+        return CaptionLines(station: station, tracks: station.flatMap { tracks[$0.id] }, nowPlaying: nowPlaying, notice: notice, at: date)
     }
 }
 
@@ -110,18 +114,30 @@ struct CaptionLines: Equatable {
     let artist: String
     let title: String
 
+    static func noSongs(in station: String) -> String {
+        "No songs in \(station)"
+    }
+
+    /// For a wheel with only Radio Off on it.
+    static let noStations = "Add stations in Settings"
+
     /// Nil is Radio Off. A station whose tracks haven't loaded yet shows its
     /// name alone. The station Music is playing shows the track Music said
     /// at the press, which a pause or a skip in Music can move off the
-    /// clock. Every other station shows the track on its clock.
-    init(station: Playlist?, tracks: [Track]?, nowPlaying: NowPlaying? = nil, at date: Date) {
+    /// clock. Every other station shows the track on its clock. A notice
+    /// takes the track's place, so a tune that failed says why.
+    init(station: Playlist?, tracks: [Track]?, nowPlaying: NowPlaying? = nil, notice: String? = nil, at date: Date) {
+        self.station = station?.name ?? "Radio Off"
+        if let notice {
+            artist = ""
+            title = notice
+            return
+        }
         guard let station else {
-            self.station = "Radio Off"
             artist = ""
             title = ""
             return
         }
-        self.station = station.name
         guard let tracks else {
             artist = ""
             title = ""
@@ -135,7 +151,7 @@ struct CaptionLines: Equatable {
         }
         guard let index = musicIndex ?? Broadcast.onAir(durations: tracks.map(\.duration), at: date)?.index else {
             artist = ""
-            title = "No songs"
+            title = Self.noSongs(in: station.name)
             return
         }
         artist = tracks[index].artist
