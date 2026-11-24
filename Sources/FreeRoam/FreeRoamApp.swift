@@ -82,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task {
-            guard await RunningCopy.settle() else { return }
+            await RunningCopy.quitOthers()
             start()
         }
     }
@@ -119,11 +119,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard previous.bridge.isRunning, previous.bridge.permission() == .allowed else { return }
         Task {
             do {
-                try await previous.bridge.pause()
-                // A tune's `play` takes a few hundred milliseconds to land,
-                // so one already on its way can start after the first pause.
-                try await Task.sleep(for: .milliseconds(700))
-                guard MusicApp.current != previous else { return }
                 try await previous.bridge.pause()
             } catch MusicBridgeError.notRunning {
                 // It quit while the pause waited its turn.
