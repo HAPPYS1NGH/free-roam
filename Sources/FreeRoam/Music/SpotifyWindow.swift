@@ -26,14 +26,15 @@ enum SpotifyWindow {
     /// already had it open. Call it just before the command that brings
     /// Spotify forward. It returns at once and watches in the background.
     static func keepHidden(for duration: Duration) {
-        guard !isShown else { return }
+        // Signed out, Spotify's login window is the only way to sign in.
+        guard !isShown, !SpotifyCLI.isSignedOut else { return }
         // Hiding Spotify hands focus to whichever app macOS picks, which
         // wasn't always the one you were in, so that one is asked back.
         let inFront = NSWorkspace.shared.frontmostApplication
         Task { @MainActor in
             let deadline = ContinuousClock.now + duration
             var hides = 0
-            while ContinuousClock.now < deadline {
+            while ContinuousClock.now < deadline, !SpotifyCLI.isSignedOut {
                 if let spotify = running, spotify.isActive || hasWindowOnScreen(spotify.processIdentifier) {
                     spotify.hide()
                     if let inFront, inFront.bundleIdentifier != SpotifyBridge.bundleID, !inFront.isTerminated {
@@ -46,6 +47,15 @@ enum SpotifyWindow {
             }
             if hides > 0 { log.notice("Sent Spotify back behind the app you're in") }
         }
+    }
+
+    /// Notes that nobody is signed in, and the first time, unhides Spotify
+    /// so its login window can be seen. It doesn't take focus from the app
+    /// you're in.
+    static func showForSignIn() {
+        guard SpotifyCLI.note(signedIn: false), let spotify = running, spotify.isHidden else { return }
+        spotify.unhide()
+        log.notice("Nobody is signed in to Spotify, so it's shown for its login window")
     }
 
     private static var running: NSRunningApplication? {

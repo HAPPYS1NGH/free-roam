@@ -57,10 +57,22 @@ final class SpotifyLibrary {
         } catch SpotifyCLI.Failure.missing where !playlists.isEmpty {
             log.notice("Spotify has no command-line tool, so the stations are the playlists last listed")
             return playlists.map { Playlist(id: $0.id, name: $0.name) }
+        } catch MusicBridgeError.signedOut {
+            SpotifyWindow.showForSignIn()
+            throw MusicBridgeError.signedOut
         }
         // Spotify lists none while it's still signing in, so an empty list
         // keeps the saved songs, which are the fallback without the tool.
-        guard !listed.isEmpty else { return [] }
+        guard !listed.isEmpty else {
+            // Nobody signed in looks the same as a library with no playlists.
+            if try await !SpotifyCLI.status().logged_in {
+                SpotifyWindow.showForSignIn()
+                throw MusicBridgeError.signedOut
+            }
+            SpotifyCLI.note(signedIn: true)
+            return []
+        }
+        SpotifyCLI.note(signedIn: true)
         playlists = Self.merging(listed, into: playlists)
         save()
         return listed.map { Playlist(id: $0.id, name: $0.name) }

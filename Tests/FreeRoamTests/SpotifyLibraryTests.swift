@@ -196,6 +196,21 @@ struct SpotifyCLITests {
         #expect(!SpotifyCLI.saysMissing(MusicBridgeError.notRunning))
     }
 
+    @Test func readsWhetherAnyoneIsSignedIn() throws {
+        #expect(try SpotifyCLI.parse(SpotifyCLI.Status.self, from: Data(#"{"running":true,"logged_in":false}"#.utf8))
+            == .init(running: true, logged_in: false))
+        #expect(SpotifyCLI.failure(message: "Spotify is not logged in") as? MusicBridgeError == .signedOut)
+    }
+
+    @Test func tellsWhenSpotifyIsFirstFoundSignedOut() {
+        SpotifyCLI.note(signedIn: true)
+        #expect(SpotifyCLI.note(signedIn: false))
+        #expect(SpotifyCLI.isSignedOut)
+        #expect(!SpotifyCLI.note(signedIn: false))
+        #expect(!SpotifyCLI.note(signedIn: true))
+        #expect(!SpotifyCLI.isSignedOut)
+    }
+
     @Test func tellsSpotifyNotRunningFromOtherFailures() {
         #expect(SpotifyCLI.failure(message: "Spotify desktop client is not running") as? MusicBridgeError == .notRunning)
         #expect(SpotifyCLI.failure(message: "playlist get failed: client connection failed") as? SpotifyCLI.Failure

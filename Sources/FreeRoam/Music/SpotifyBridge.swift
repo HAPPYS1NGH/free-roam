@@ -85,13 +85,25 @@ enum SpotifyBridge: MusicAppBridge {
         await waitForTool()
     }
 
-    /// The tool reaches Spotify a moment after its scripts do.
+    /// The tool reaches Spotify a moment after its scripts do. Spotify
+    /// still signed out after the wait has nobody to sign in, so it's shown
+    /// for its login window.
     private static func waitForTool() async {
         guard SpotifyCLI.executable != nil else { return }
         let deadline = ContinuousClock.now + .seconds(10)
+        var last: SpotifyCLI.Status?
         while ContinuousClock.now < deadline {
-            if await SpotifyCLI.isReady() { return }
+            last = try? await SpotifyCLI.status()
+            if let last, last.running, last.logged_in {
+                SpotifyCLI.note(signedIn: true)
+                return
+            }
             try? await Task.sleep(for: .milliseconds(250))
+        }
+        if let last, last.running, !last.logged_in {
+            log.notice("Nobody is signed in to Spotify")
+            await SpotifyWindow.showForSignIn()
+            return
         }
         log.error("Spotify's command-line tool didn't answer within 10 s of the launch")
     }
@@ -198,6 +210,9 @@ enum SpotifyBridge: MusicAppBridge {
             throw CancellationError()
         } catch MusicBridgeError.notRunning {
             throw MusicBridgeError.notRunning
+        } catch MusicBridgeError.signedOut {
+            await SpotifyWindow.showForSignIn()
+            throw MusicBridgeError.signedOut
         } catch where missingPlaylist != nil && SpotifyCLI.saysMissing(error) {
             throw MusicBridgeError.playlistMissing(missingPlaylist ?? "")
         } catch {

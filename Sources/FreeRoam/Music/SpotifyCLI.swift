@@ -162,6 +162,7 @@ enum SpotifyCLI {
 
     static func failure(message: String) -> any Error {
         if message.localizedCaseInsensitiveContains("not running") { return MusicBridgeError.notRunning }
+        if message.localizedCaseInsensitiveContains("not logged in") { return MusicBridgeError.signedOut }
         return Failure.failed(message.isEmpty ? "Spotify's command-line tool failed" : message)
     }
 
@@ -403,14 +404,31 @@ extension SpotifyCLI {
         enqueued.withLock { _ = $0.insert(uri) }
     }
 
-    /// Spotify answers scripts a moment before the tool can reach it, so a
-    /// launch waits for this too.
-    static func isReady() async -> Bool {
-        struct Status: Decodable {
-            let running: Bool
-            let logged_in: Bool
+    /// `status` prints `{"running":true,"logged_in":false}` while Spotify is
+    /// open with nobody signed in, and fails with "not running" when it's closed.
+    struct Status: Decodable, Equatable {
+        let running: Bool
+        let logged_in: Bool
+    }
+
+    static func status() async throws -> Status {
+        try await decode(Status.self, ["status"], lane: .library)
+    }
+
+    /// Whether Spotify last said nobody is signed in. Spotify can say so
+    /// for a moment while it signs in at launch, so only a list or a
+    /// launch that has waited it out sets this.
+    private static let signedOut = OSAllocatedUnfairLock(initialState: false)
+
+    static var isSignedOut: Bool { signedOut.withLock { $0 } }
+
+    /// Records whether someone is signed in, and returns true when Spotify
+    /// has only now been found signed out.
+    @discardableResult
+    static func note(signedIn: Bool) -> Bool {
+        signedOut.withLock { wasSignedOut in
+            defer { wasSignedOut = !signedIn }
+            return !signedIn && !wasSignedOut
         }
-        guard let status = try? await decode(Status.self, ["status"], lane: .library) else { return false }
-        return status.running && status.logged_in
     }
 }
