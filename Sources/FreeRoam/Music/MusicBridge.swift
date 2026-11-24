@@ -293,7 +293,7 @@ enum MusicBridge {
 
     /// Plays track `number` (1-based) of a playlist and returns its
     /// persistent ID once Music says it's playing it, or nil when Music
-    /// didn't within the wait.
+    /// didn't within the wait, or stopped before it could say which track.
     ///
     /// Music queues that one track and nothing after it, so with repeat off
     /// it stops when the track ends and `OnAirRelay` plays the next one.
@@ -321,7 +321,16 @@ enum MusicBridge {
             Music was playing track \(number) of playlist \(playlistID, privacy: .public) \
             \((clock.now - played) / .milliseconds(1), format: .fixed(precision: 0)) ms after it was told to
             """)
-        return try await run("return persistent ID of current track") { $0.stringValue }
+        // The track can end, or you can stop it, before Music is asked.
+        let trackID = try await run("""
+            try
+                return persistent ID of current track
+            on error errText number errNumber
+                if errNumber is \(errAETimeout) then error errText number errNumber
+                return ""
+            end try
+            """) { $0.stringValue ?? "" }
+        return isPersistentID(trackID) ? trackID : nil
     }
 
     /// Repeat off, so a station's track ends instead of looping without a
