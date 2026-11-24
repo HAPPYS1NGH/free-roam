@@ -389,6 +389,21 @@ struct MusicBridgeTests {
         return playability
     }
 
+    @Test(arguments: [
+        (errAETimeout, "Music didn't answer in time. (error -1712)"),
+        (connectionInvalid, "Music isn't answering yet. (error -609)"),
+        (procNotFound, "Music isn't answering yet. (error -600)"),
+        (errAENoSuchObject, "Music couldn't find it. (error -1728)"),
+    ])
+    func describesCommonScriptErrorsPlainly(code: Int, description: String) {
+        #expect(MusicBridgeError.describe(code: code, message: "Raw message.", app: "Music") == description)
+    }
+
+    @Test func keepsTheMessageOfAnUnknownError() {
+        #expect(MusicBridgeError.describe(code: -10004, message: "A privilege violation occurred.", app: "Music")
+            == "A privilege violation occurred. (error -10004)")
+    }
+
     private func list(_ strings: [String]) -> NSAppleEventDescriptor {
         let list = NSAppleEventDescriptor.list()
         for (index, string) in strings.enumerated() {

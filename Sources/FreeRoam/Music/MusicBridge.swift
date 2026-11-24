@@ -91,8 +91,20 @@ enum MusicBridgeError: LocalizedError, Equatable {
         case .invalidPersistentID(let id): "Not a \(MusicApp.current.name) ID: \(id)"
         case .playlistMissing: "That playlist isn't in \(MusicApp.current.name) anymore."
         case .signedOut: "Sign in to Spotify to see your playlists."
-        case .script(let code, let message): "\(MusicApp.current.name) error \(code): \(message)"
+        case .script(let code, let message): Self.describe(code: code, message: message, app: MusicApp.current.name)
         }
+    }
+
+    /// A plain sentence for the errors scripts commonly hit, with the code
+    /// at the end for support. Other codes keep the script's own message.
+    static func describe(code: Int, message: String, app: String) -> String {
+        let sentence = switch code {
+        case errAETimeout: "\(app) didn't answer in time."
+        case connectionInvalid, procNotFound: "\(app) isn't answering yet."
+        case errAENoSuchObject: "\(app) couldn't find it."
+        default: message
+        }
+        return "\(sentence) (error \(code))"
     }
 }
 
