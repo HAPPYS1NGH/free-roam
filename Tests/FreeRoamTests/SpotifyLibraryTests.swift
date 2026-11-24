@@ -179,36 +179,10 @@ struct SpotifyCLITests {
         #expect(SpotifyCLI.indexesToRemove(in: queue, ours: []) == [])
     }
 
-    @Test func turnsAnAnswerItCantReadIntoAClearError() {
-        #expect(throws: SpotifyCLI.Failure.unreadable) {
-            try SpotifyCLI.parse(SpotifyCLI.PlaylistPage.self, from: Data(#"{"title":"Renamed fields"}"#.utf8))
-        }
-        #expect(throws: SpotifyCLI.Failure.unreadable) {
-            try SpotifyCLI.parse(SpotifyCLI.LibraryPage.self, from: Data("Logged in: yes".utf8))
-        }
-        #expect(SpotifyCLI.Failure.missing.errorDescription?.contains("newer") == false)
-    }
-
-    @Test func tellsADeletedPlaylistFromOtherFailures() {
-        #expect(SpotifyCLI.saysMissing(SpotifyCLI.Failure.failed("playlist get failed: Playlist not found")))
-        #expect(SpotifyCLI.saysMissing(SpotifyCLI.Failure.failed("playlist get failed: HTTP 404")))
-        #expect(!SpotifyCLI.saysMissing(SpotifyCLI.Failure.failed("playlist get failed: client connection failed")))
-        #expect(!SpotifyCLI.saysMissing(MusicBridgeError.notRunning))
-    }
-
     @Test func readsWhetherAnyoneIsSignedIn() throws {
-        #expect(try SpotifyCLI.parse(SpotifyCLI.Status.self, from: Data(#"{"running":true,"logged_in":false}"#.utf8))
+        #expect(try JSONDecoder().decode(SpotifyCLI.Status.self, from: Data(#"{"running":true,"logged_in":false}"#.utf8))
             == .init(running: true, logged_in: false))
         #expect(SpotifyCLI.failure(message: "Spotify is not logged in") as? MusicBridgeError == .signedOut)
-    }
-
-    @Test func tellsWhenSpotifyIsFirstFoundSignedOut() {
-        SpotifyCLI.note(signedIn: true)
-        #expect(SpotifyCLI.note(signedIn: false))
-        #expect(SpotifyCLI.isSignedOut)
-        #expect(!SpotifyCLI.note(signedIn: false))
-        #expect(!SpotifyCLI.note(signedIn: true))
-        #expect(!SpotifyCLI.isSignedOut)
     }
 
     @Test func tellsSpotifyNotRunningFromOtherFailures() {
@@ -220,35 +194,38 @@ struct SpotifyCLITests {
 
 struct SpotifyTuneTests {
     private let start = ContinuousClock.now
+    private let ad = "spotify:ad:000000012c1a29b400000020000027f3"
+    private let song = "spotify:track:46rkcCiXR478qcWERtneL7"
 
     @Test func givesUpOnASongAfterTheLimitWithoutAnAd() {
-        let deadline = SpotifyBridge.waitDeadline(started: start, limit: .seconds(3), adStarted: nil, adEnded: nil)
-        #expect(deadline == start + .seconds(3))
+        var ads = SpotifyBridge.AdWatch()
+        ads.saw(song, at: start + .seconds(1))
+        #expect(ads.deadline(started: start, limit: .seconds(3)) == start + .seconds(3))
     }
 
     @Test func waitsThroughAnAdUpToTheCap() {
-        let adStarted = start + .seconds(1)
-        let during = SpotifyBridge.waitDeadline(started: start, limit: .seconds(3), adStarted: adStarted, adEnded: nil)
-        #expect(during == adStarted + SpotifyBridge.adWait)
+        var ads = SpotifyBridge.AdWatch()
+        ads.saw(ad, at: start + .seconds(1))
+        #expect(ads.deadline(started: start, limit: .seconds(3)) == start + .seconds(1) + SpotifyBridge.adWait)
     }
 
     @Test func givesTheSongTheLimitAgainOnceTheAdEnds() {
-        let adStarted = start + .seconds(1)
-        let after = SpotifyBridge.waitDeadline(
-            started: start, limit: .seconds(3), adStarted: adStarted, adEnded: adStarted + .seconds(30)
-        )
-        #expect(after == adStarted + .seconds(33))
-        // An ad that ran past the cap gets no more than the limit after it.
-        let late = SpotifyBridge.waitDeadline(
-            started: start, limit: .seconds(3), adStarted: adStarted, adEnded: adStarted + .seconds(90)
-        )
-        #expect(late == adStarted + SpotifyBridge.adWait + .seconds(3))
+        var ads = SpotifyBridge.AdWatch()
+        ads.saw(ad, at: start + .seconds(1))
+        ads.saw(song, at: start + .seconds(31))
+        #expect(ads.deadline(started: start, limit: .seconds(3)) == start + .seconds(34))
     }
 
-    @Test func putsBackBothShuffleAndRepeat() {
-        let script = SpotifyBridge.restoreScript(.init(shuffling: false, repeating: true))
-        #expect(script == "set shuffling to false\nset repeating to true")
+    /// Between two ads Spotify reads as playing nothing for a moment, which
+    /// mustn't end the wait in the middle of the second ad.
+    @Test func keepsWaitingThroughBackToBackAds() {
+        var ads = SpotifyBridge.AdWatch()
+        ads.saw(ad, at: start + .seconds(1))
+        ads.saw("", at: start + .seconds(16))
+        ads.saw(ad, at: start + .seconds(17))
+        #expect(ads.deadline(started: start, limit: .seconds(3)) == start + .seconds(1) + SpotifyBridge.adWait)
     }
+
 }
 
 struct SpotifyRelayTests {

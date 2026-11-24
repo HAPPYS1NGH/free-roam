@@ -22,6 +22,7 @@ enum SpotifyBridge: MusicAppBridge {
     /// socket rather than Apple Events, so it needs no Automation permission.
     /// Without the tool it lists the playlists saved last time.
     static let needsPermissionToList = false
+    static let trustsEmptyList = false
 
     // AppleScript isn't thread-safe, and this keeps slow Apple Events off the
     // main thread. `MusicBridge.execute` also holds a lock across both apps.
@@ -32,15 +33,6 @@ enum SpotifyBridge: MusicAppBridge {
     /// Whether the last tune went through the command-line tool, which
     /// plays a song on its own rather than inside its playlist.
     private static let tunedWithTool = OSAllocatedUnfairLock(initialState: false)
-
-    struct Order: Equatable, Sendable {
-        let shuffling: Bool
-        let repeating: Bool
-    }
-
-    /// Your shuffle and repeat from before Free Roam first changed them.
-    /// They're put back when a tune leaves nothing playing, and on a pause.
-    private static let savedOrder = OSAllocatedUnfairLock<Order?>(initialState: nil)
 
     /// How long a tune waits through ads a free account plays first. One
     /// runs up to 30 seconds, and two can play back to back.
@@ -102,9 +94,10 @@ enum SpotifyBridge: MusicAppBridge {
         await waitForTool()
     }
 
-    /// The tool reaches Spotify a moment after its scripts do. Spotify
-    /// still signed out after the wait has nobody to sign in, so it's shown
-    /// for its login window.
+    /// The tool reaches Spotify a moment after its scripts do. Spotify can
+    /// say nobody is signed in for a moment while it signs in at login, so
+    /// only a Spotify still signed out after the wait counts as signed out,
+    /// and Settings then offers to open it.
     private static func waitForTool() async {
         guard SpotifyCLI.executable != nil else { return }
         let deadline = ContinuousClock.now + .seconds(10)
@@ -119,7 +112,7 @@ enum SpotifyBridge: MusicAppBridge {
         }
         if let last, last.running, !last.logged_in {
             log.notice("Nobody is signed in to Spotify")
-            await SpotifyWindow.showForSignIn()
+            SpotifyCLI.note(signedIn: false)
             return
         }
         log.error("Spotify's command-line tool didn't answer within 10 s of the launch")
@@ -183,16 +176,15 @@ enum SpotifyBridge: MusicAppBridge {
         await SpotifyRelay.shared.stop()
         let clock = ContinuousClock()
         let played = clock.now
-        let reached: Bool
-        do {
-            reached = try await playAndWait(uri, in: playlistID)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // A free account refused, or Spotify failed partway.
-            try? await restoreOrder()
-            throw error
+        if try await !playWithTool(uri) {
+            await SpotifyWindow.keepHidden(for: SpotifyWindow.playWatch)
+            try await run("""
+                set shuffling to false
+                set repeating to true
+                play track "\(uri)" in context "\(SpotifyURI.playlist(playlistID))"
+                """) { _ in }
         }
+        let reached = try await waitUntilPlaying(uri) != nil
         if reached, tunedWithTool.withLock({ $0 }) {
             await SpotifyRelay.shared.air(playlistID: playlistID, index: number - 1, uris: tracks.map(\.uri))
         }
@@ -211,36 +203,10 @@ enum SpotifyBridge: MusicAppBridge {
         return uri
     }
 
-    /// Plays `uri` and waits until it's playing, through the tool if it can
-    /// and AppleScript otherwise. Spotify plays a free account's ad first
-    /// and then the song, so the wait runs on through the ad, and if the
-    /// song hasn't started once the ad is over, it's played once more.
-    private static func playAndWait(_ uri: String, in playlistID: String) async throws -> Bool {
-        var outcome = try await playOnce(uri, in: playlistID)
-        if outcome == .missedAfterAd {
-            log.notice("Spotify didn't play the song after its ad, so it's played again")
-            outcome = try await playOnce(uri, in: playlistID)
-        }
-        return outcome == .reached
-    }
-
-    private static func playOnce(_ uri: String, in playlistID: String) async throws -> Wait {
-        if try await playWithTool(uri) { return try await waitUntilPlaying(uri) }
-        try await rememberOrder()
-        await SpotifyWindow.keepHidden(for: SpotifyWindow.playWatch)
-        try await run("""
-            set shuffling to false
-            set repeating to true
-            play track "\(uri)" in context "\(SpotifyURI.playlist(playlistID))"
-            """) { _ in }
-        return try await waitUntilPlaying(uri)
-    }
-
     /// Plays `uri` through the tool, after taking out the songs queued for
     /// the last station. False when the tool isn't there or failed, for
-    /// AppleScript to play it instead. When `uri` is the playlist
-    /// `missingPlaylist` and the tool says it's gone, throws `playlistMissing`.
-    private static func playWithTool(_ uri: String, missingPlaylist: String? = nil) async throws -> Bool {
+    /// AppleScript to play it instead.
+    private static func playWithTool(_ uri: String) async throws -> Bool {
         guard SpotifyCLI.executable != nil else {
             tunedWithTool.withLock { $0 = false }
             return false
@@ -248,7 +214,7 @@ enum SpotifyBridge: MusicAppBridge {
         // The tool plays without Automation, but seeking, pausing and the
         // volume dip all need it, so a song Free Roam couldn't then control
         // never starts.
-        try await requirePermission()
+        try await refuseIfDenied()
         do {
             try await SpotifyCLI.clearQueue()
             try await SpotifyCLI.play(uri)
@@ -257,10 +223,8 @@ enum SpotifyBridge: MusicAppBridge {
         } catch MusicBridgeError.notRunning {
             throw MusicBridgeError.notRunning
         } catch MusicBridgeError.signedOut {
-            await SpotifyWindow.showForSignIn()
+            SpotifyCLI.note(signedIn: false)
             throw MusicBridgeError.signedOut
-        } catch where missingPlaylist != nil && SpotifyCLI.saysMissing(error) {
-            throw MusicBridgeError.playlistMissing(missingPlaylist ?? "")
         } catch {
             log.error("Spotify's command-line tool couldn't play, so AppleScript will: \(String(describing: error), privacy: .public)")
             tunedWithTool.withLock { $0 = false }
@@ -270,12 +234,14 @@ enum SpotifyBridge: MusicAppBridge {
         return true
     }
 
-    /// Throws `notPermitted` unless Free Roam may control Spotify. Not yet
-    /// asked, macOS's prompt shows, as it would for the first script.
-    private static func requirePermission() async throws {
+    /// Throws `notPermitted` once you've said no to Free Roam controlling
+    /// Spotify. Not yet asked, macOS's prompt shows, as it would for the
+    /// first script. A Spotify too busy to say, as while it restarts, plays
+    /// on, and a script fails later if it really was a no.
+    private static func refuseIfDenied() async throws {
         var answer = permission()
         if answer == .notAsked { answer = await requestPermission() }
-        guard answer == .allowed else {
+        guard answer != .denied, answer != .notAsked else {
             log.error("Not playing through Spotify's command-line tool: Automation is \(answer.label, privacy: .public)")
             throw MusicBridgeError.notPermitted
         }
@@ -291,38 +257,22 @@ enum SpotifyBridge: MusicAppBridge {
         let tracks = try await savedTracks(playlistID)
         lastTuned.withLock { $0 = playlistID }
         await SpotifyRelay.shared.stop()
-        let orderChanged: Bool
-        let started: String?
-        do {
-            try await rememberOrder()
-            orderChanged = try await run("""
-                set alreadyOnAir to shuffling is true and repeating is true
-                set shuffling to true
-                set repeating to true
-                return not alreadyOnAir
-                """) { $0.booleanValue }
-            if try await !playWithTool(SpotifyURI.playlist(playlistID), missingPlaylist: playlistID) {
-                await SpotifyWindow.keepHidden(for: SpotifyWindow.playWatch)
-                try await run("play track \"\(SpotifyURI.playlist(playlistID))\"") { _ in }
-            }
-            // The shuffle plays the playlist itself, so nothing is relayed.
-            tunedWithTool.withLock { $0 = false }
-            started = try await waitUntilPlaying { _ in true }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            try? await restoreOrder()
-            throw error
+        let orderChanged = try await run("""
+            set alreadyOnAir to shuffling is true and repeating is true
+            set shuffling to true
+            set repeating to true
+            return not alreadyOnAir
+            """) { $0.booleanValue }
+        if try await !playWithTool(SpotifyURI.playlist(playlistID)) {
+            await SpotifyWindow.keepHidden(for: SpotifyWindow.playWatch)
+            try await run("play track \"\(SpotifyURI.playlist(playlistID))\"") { _ in }
         }
-        guard let started else {
-            // Nothing to keep shuffling, so your own order comes back.
-            log.error("Spotify played nothing from playlist \(playlistID, privacy: .public), so shuffle and repeat are put back")
-            try await restoreOrder()
-            return (false, 0)
-        }
+        // The shuffle plays the playlist itself, so nothing is relayed.
+        tunedWithTool.withLock { $0 = false }
+        let started = try await waitUntilPlaying(nil)
         // Spotify can read shuffle as changed back just after `play`.
         try await keepOnAir()
-        guard let index = tracks.firstIndex(where: { $0.uri == started }) else {
+        guard let started, let index = tracks.firstIndex(where: { $0.uri == started }) else {
             return (orderChanged, 0)
         }
         return (orderChanged, index + 1)
@@ -334,7 +284,6 @@ enum SpotifyBridge: MusicAppBridge {
     /// the order of the clock. A set just after `play` can be undone, so
     /// this is sent again once the tune has settled.
     static func keepOnClock() async throws {
-        try await rememberOrder()
         if tunedWithTool.withLock({ $0 }) {
             try await run("set repeating to false") { _ in }
             return
@@ -346,104 +295,50 @@ enum SpotifyBridge: MusicAppBridge {
     }
 
     static func keepOnAir() async throws {
-        try await rememberOrder()
         try await run("""
             set shuffling to true
             set repeating to true
             """) { _ in }
     }
 
-    /// Reads your shuffle and repeat before Free Roam first changes them.
-    private static func rememberOrder() async throws {
-        guard savedOrder.withLock({ $0 }) == nil else { return }
-        let order = try await run("return {shuffling, repeating}") { result in
-            Order(shuffling: result.atIndex(1)?.booleanValue ?? false, repeating: result.atIndex(2)?.booleanValue ?? false)
-        }
-        savedOrder.withLock { saved in
-            if saved == nil { saved = order }
-        }
-    }
+    /// A free account plays an ad before a tune's song. While ads play, a
+    /// wait gives the song until `adWait` after the first one began, and
+    /// once they're over, its own limit again. Two ads can play back to back
+    /// with a moment of nothing between them, so an ad seen after a gap
+    /// counts as still waiting rather than over.
+    struct AdWatch: Equatable {
+        private(set) var firstAd: ContinuousClock.Instant?
+        private(set) var adsEnded: ContinuousClock.Instant?
 
-    /// Puts back the shuffle and repeat `rememberOrder()` read, if Free Roam
-    /// has changed them since.
-    private static func restoreOrder() async throws {
-        guard let order = savedOrder.withLock({ saved in
-            defer { saved = nil }
-            return saved
-        }) else { return }
-        try await run(restoreScript(order)) { _ in }
-    }
-
-    static func restoreScript(_ order: Order) -> String {
-        """
-        set shuffling to \(order.shuffling)
-        set repeating to \(order.repeating)
-        """
-    }
-
-    enum Wait: Equatable {
-        case reached
-        case missed
-        /// An ad played, and the song didn't follow it in time.
-        case missedAfterAd
-    }
-
-    /// When a wait for a tune gives up: `limit` after it began, or with an
-    /// ad on, `adWait` after the ad began, and then `limit` after it ended.
-    static func waitDeadline(
-        started: ContinuousClock.Instant, limit: Duration,
-        adStarted: ContinuousClock.Instant?, adEnded: ContinuousClock.Instant?
-    ) -> ContinuousClock.Instant {
-        guard let adStarted else { return started + limit }
-        guard let adEnded else { return adStarted + adWait }
-        return min(adEnded + limit, adStarted + adWait + limit)
-    }
-
-    /// Asks which track is playing every `interval` until it's one `accept`
-    /// takes, and returns its URI, or nil once `limit` has passed. A track
-    /// more than a few seconds in is the one playing before the tune, not a
-    /// new `play`. Throws `CancellationError` once cancelled, even after the
-    /// last read, so the caller doesn't seek for a pick that's been replaced.
-    private static func waitUntilPlaying(
-        within limit: Duration = .seconds(3),
-        every interval: Duration = .milliseconds(100),
-        accept: (String) -> Bool
-    ) async throws -> String? {
-        let started = ContinuousClock.now
-        var adStarted: ContinuousClock.Instant?
-        var adEnded: ContinuousClock.Instant?
-        while true {
-            try Task.checkCancellation()
-            let uri = try await run("""
-                if player state is not playing then return ""
-                set trackURI to id of current track
-                if trackURI starts with "spotify:ad:" then return trackURI
-                if player position >= 5 then return ""
-                return trackURI
-                """) { $0.stringValue ?? "" }
-            try Task.checkCancellation()
+        mutating func saw(_ uri: String, at now: ContinuousClock.Instant) {
             if SpotifyURI.isAd(uri) {
-                if adStarted == nil { log.notice("Spotify is playing an ad first, so the tune waits for it") }
-                adStarted = adStarted ?? .now
-            } else {
-                if adStarted != nil, adEnded == nil { adEnded = .now }
-                if !uri.isEmpty, accept(uri) { return uri }
+                if firstAd == nil { log.notice("Spotify is playing an ad first, so the tune waits for it") }
+                firstAd = firstAd ?? now
+                adsEnded = nil
+            } else if firstAd != nil, adsEnded == nil {
+                adsEnded = now
             }
-            let deadline = waitDeadline(started: started, limit: limit, adStarted: adStarted, adEnded: adEnded)
-            guard ContinuousClock.now < deadline else { return nil }
-            try await Task.sleep(for: interval)
+        }
+
+        /// When a wait that began at `started` gives up.
+        func deadline(started: ContinuousClock.Instant, limit: Duration) -> ContinuousClock.Instant {
+            guard let firstAd else { return started + limit }
+            guard let adsEnded else { return firstAd + adWait }
+            return min(adsEnded + limit, firstAd + adWait + limit)
         }
     }
 
-    /// Waits until Spotify plays `uri` from near its start, and says
-    /// whether it did within `limit`, which an ad first extends. A play sent
-    /// just after a pause can leave the song loaded but paused, so that
-    /// gets one `play`.
-    private static func waitUntilPlaying(_ uri: String, within limit: Duration = .seconds(3)) async throws -> Wait {
+    /// Waits until Spotify plays `uri` from near its start, or with nil any
+    /// track, and returns the track's URI, or nil once `limit`, which ads
+    /// first extend, has passed. A track more than a few seconds in is the
+    /// one playing before the tune, not a new `play`. A play sent just after
+    /// a pause can leave the song loaded but paused, so that gets one
+    /// `play`. Throws `CancellationError` once cancelled, even after the
+    /// last read, so the caller doesn't seek for a pick that's been replaced.
+    private static func waitUntilPlaying(_ uri: String?, within limit: Duration = .seconds(3)) async throws -> String? {
         let clock = ContinuousClock()
         let started = clock.now
-        var adStarted: ContinuousClock.Instant?
-        var adEnded: ContinuousClock.Instant?
+        var ads = AdWatch()
         var nudged = false
         while true {
             try Task.checkCancellation()
@@ -457,25 +352,20 @@ enum SpotifyBridge: MusicAppBridge {
                 end try
                 return {stateText, trackURI, elapsed}
                 """) { result in
-                (result.atIndex(1)?.stringValue ?? "", result.atIndex(2)?.stringValue ?? "", result.atIndex(3)?.doubleValue ?? 0)
+                (state: result.atIndex(1)?.stringValue ?? "", uri: result.atIndex(2)?.stringValue ?? "", elapsed: result.atIndex(3)?.doubleValue ?? 0)
             }
             try Task.checkCancellation()
-            if SpotifyURI.isAd(reading.1) {
-                if adStarted == nil { log.notice("Spotify is playing an ad first, so the tune waits for it") }
-                adStarted = adStarted ?? clock.now
-            } else if adStarted != nil, adEnded == nil {
-                adEnded = clock.now
-            }
-            if reading.1 == uri {
-                if reading.0 == "playing", reading.2 < 5 { return .reached }
-                if reading.0 == "paused", !nudged, clock.now - started > .milliseconds(500) {
+            ads.saw(reading.uri, at: clock.now)
+            let isWanted = !reading.uri.isEmpty && !SpotifyURI.isAd(reading.uri) && (uri == nil || reading.uri == uri)
+            if isWanted {
+                if reading.state == "playing", reading.elapsed < 5 { return reading.uri }
+                if reading.state == "paused", !nudged, clock.now - started > .milliseconds(500) {
                     nudged = true
                     log.notice("Spotify loaded the song paused, so it's told to play")
                     try await run("play") { _ in }
                 }
             }
-            let deadline = waitDeadline(started: started, limit: limit, adStarted: adStarted, adEnded: adEnded)
-            guard clock.now < deadline else { return adStarted == nil ? .missed : .missedAfterAd }
+            guard clock.now < ads.deadline(started: started, limit: limit) else { return nil }
             try await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -509,11 +399,9 @@ enum SpotifyBridge: MusicAppBridge {
         }
     }
 
-    /// Pausing ends the station, so your shuffle and repeat come back.
     static func pause() async throws {
         await SpotifyRelay.shared.stop()
         try await run("pause") { _ in }
-        try await restoreOrder()
     }
 
     /// The saved playlist Spotify is playing a track of, or nil when it's

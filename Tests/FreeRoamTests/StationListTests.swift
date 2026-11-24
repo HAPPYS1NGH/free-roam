@@ -227,13 +227,50 @@ struct StationListPerAppTests {
         #expect(StationList(defaults: defaults, app: .spotify).onWheel == [playlist("B")])
     }
 
-    @Test(arguments: MusicApp.allCases)
-    func anEmptyListEmptiesEitherAppsWheel(app: MusicApp) {
-        let stations = StationList(defaults: defaults, app: app)
+    @Test func anEmptyMusicListEmptiesTheWheel() {
+        let stations = StationList(defaults: defaults, app: .music)
         stations.update(library: [playlist("A")])
         stations.update(library: [])
         #expect(stations.onWheel.isEmpty)
-        #expect(StationList(defaults: defaults, app: app).onWheel.isEmpty)
+        #expect(StationList(defaults: defaults, app: .music).onWheel.isEmpty)
+    }
+
+    /// Spotify lists nothing for a few seconds while it signs in at login.
+    @Test func anEmptySpotifyListLeavesTheWheelAlone() {
+        let stations = StationList(defaults: defaults, app: .spotify)
+        stations.update(library: [playlist("A")])
+        stations.update(library: [])
+        #expect(stations.onWheel == [playlist("A")])
+        #expect(StationList(defaults: defaults, app: .spotify).onWheel == [playlist("A")])
+    }
+
+    @Test func switchingSwapsInTheOtherAppsStations() {
+        let stations = StationList(defaults: defaults, app: .music)
+        stations.update(library: [playlist("A"), playlist("C")])
+        stations.setOn(false, id: "C")
+
+        var wheels: [[Playlist]] = []
+        stations.onChange = { wheels.append($0) }
+        stations.switchApp(to: .spotify)
+        #expect(stations.app == .spotify)
+        #expect(stations.library == nil)
+        #expect(stations.choice == nil)
+        #expect(stations.onWheel.isEmpty)
+        #expect(wheels.last == [])
+
+        stations.update(library: [playlist("B")])
+        stations.switchApp(to: .music)
+        #expect(stations.library == nil)
+        // Music's saved choice is back before its playlists have loaded.
+        #expect(stations.onWheel == [playlist("A")])
+        #expect(wheels.last == [playlist("A")])
+    }
+
+    @Test func switchingToTheSameAppChangesNothing() {
+        let stations = StationList(defaults: defaults, app: .music)
+        stations.update(library: [playlist("A")])
+        stations.switchApp(to: .music)
+        #expect(stations.library == [playlist("A")])
     }
 
     /// Switching from Music to Spotify and back while Music's first read

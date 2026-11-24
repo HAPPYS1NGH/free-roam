@@ -15,18 +15,13 @@ private let log = Logger(subsystem: "com.happys1ngh.freeroam", category: "music"
 /// Spotify is running.
 enum SpotifyCLI {
     enum Failure: LocalizedError, Equatable {
-        /// This Spotify has no tool, or not one Spotify signed. Older
-        /// versions never had it, and a newer one could drop it.
+        /// This Spotify has no tool, or not one Spotify signed.
         case missing
-        /// The tool answered with JSON Free Roam can't read, as a changed
-        /// tool would.
-        case unreadable
         case failed(String)
 
         var errorDescription: String? {
             switch self {
-            case .missing: "This copy of Spotify doesn't have the command-line tool Free Roam reads your playlists with."
-            case .unreadable: "This version of Spotify answered in a way Free Roam doesn't understand yet."
+            case .missing: "Free Roam needs a newer Spotify to find your playlists. Update Spotify, then try again."
             case .failed(let message): "Spotify said: \(message)"
             }
         }
@@ -98,16 +93,7 @@ enum SpotifyCLI {
 
     static func decode<Value: Decodable>(_ type: Value.Type, _ arguments: [String], lane: Lane) async throws -> Value {
         let output = try await run(arguments + ["--format", "json"], lane: lane)
-        return try parse(type, from: output)
-    }
-
-    static func parse<Value: Decodable>(_ type: Value.Type, from output: Data) throws -> Value {
-        do {
-            return try JSONDecoder().decode(type, from: output)
-        } catch let error as DecodingError {
-            log.error("Couldn't read the answer of Spotify's command-line tool: \(String(describing: error), privacy: .public)")
-            throw Failure.unreadable
-        }
+        return try JSONDecoder().decode(type, from: output)
     }
 
     private static func runNow(_ tool: URL, _ arguments: [String]) throws -> Data {
@@ -164,15 +150,6 @@ enum SpotifyCLI {
         if message.localizedCaseInsensitiveContains("not running") { return MusicBridgeError.notRunning }
         if message.localizedCaseInsensitiveContains("not logged in") { return MusicBridgeError.signedOut }
         return Failure.failed(message.isEmpty ? "Spotify's command-line tool failed" : message)
-    }
-
-    /// Whether a failed `playlist get` or `play` says the playlist is gone.
-    /// The tool passes on the app's own words, so this matches the usual ones.
-    static func saysMissing(_ error: any Error) -> Bool {
-        guard case Failure.failed(let message) = error else { return false }
-        return ["not found", "404", "doesn't exist", "does not exist", "no such"].contains {
-            message.localizedCaseInsensitiveContains($0)
-        }
     }
 }
 
@@ -269,15 +246,10 @@ extension SpotifyCLI {
         var items: [PlaylistPage.Item] = []
         var offset = 0
         while true {
-            let page: PlaylistPage
-            do {
-                page = try await decode(PlaylistPage.self, [
-                    "playlist", "get", SpotifyURI.playlist(id),
-                    "--limit", "\(playlistPageSize)", "--offset", "\(offset)",
-                ], lane: .library)
-            } catch where saysMissing(error) {
-                throw MusicBridgeError.playlistMissing(id)
-            }
+            let page = try await decode(PlaylistPage.self, [
+                "playlist", "get", SpotifyURI.playlist(id),
+                "--limit", "\(playlistPageSize)", "--offset", "\(offset)",
+            ], lane: .library)
             name = page.name
             items += page.tracks ?? []
             guard let next = nextOffset(after: offset, pageSize: playlistPageSize, trackCount: page.track_count) else { break }
@@ -415,20 +387,30 @@ extension SpotifyCLI {
         try await decode(Status.self, ["status"], lane: .library)
     }
 
-    /// Whether Spotify last said nobody is signed in. Spotify can say so
-    /// for a moment while it signs in at launch, so only a list or a
-    /// launch that has waited it out sets this.
+    /// Whether Spotify last said nobody is signed in, so its login window
+    /// is left on screen. Spotify can say so for a moment while it signs in
+    /// at launch, so only an answer that has waited that out sets this.
     private static let signedOut = OSAllocatedUnfairLock(initialState: false)
 
     static var isSignedOut: Bool { signedOut.withLock { $0 } }
 
-    /// Records whether someone is signed in, and returns true when Spotify
-    /// has only now been found signed out.
-    @discardableResult
-    static func note(signedIn: Bool) -> Bool {
-        signedOut.withLock { wasSignedOut in
-            defer { wasSignedOut = !signedIn }
-            return !signedIn && !wasSignedOut
+    static func note(signedIn: Bool) {
+        signedOut.withLock { $0 = !signedIn }
+    }
+
+    /// How long after it launches Spotify can still be signing in.
+    static let signInWindow: TimeInterval = 15
+
+    /// Whether someone is signed in, waiting while a Spotify that launched
+    /// in the last `signInWindow` seconds may still be signing in. One that
+    /// has run longer answers at once.
+    static func waitUntilSignedIn(launchedAt launch: Date?) async throws -> Bool {
+        let remaining = launch.map { signInWindow - Date().timeIntervalSince($0) } ?? 0
+        let deadline = ContinuousClock.now + .seconds(min(max(remaining, 0), signInWindow))
+        while true {
+            if try await status().logged_in { return true }
+            guard ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(250))
         }
     }
 }

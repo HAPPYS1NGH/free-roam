@@ -103,7 +103,8 @@ final class StationList {
 
     /// The stations on the wheel, in order.
     var onWheel: [Playlist] {
-        let playlists = library ?? lastLibrary
+        // Spotify lists none while it signs in, so its empty list isn't taken.
+        let playlists = library?.isEmpty == false || app.bridge.trustsEmptyList ? library ?? lastLibrary : lastLibrary
         let entries = choice ?? playlists.map(Self.libraryOrder) ?? []
         return entries.filter { $0.isOn && !$0.isMissing }.map { Playlist(id: $0.id, name: $0.name) }
     }
@@ -175,18 +176,18 @@ final class StationList {
     /// missing from the list are hidden, renames are picked up, and new
     /// playlists join the end of the wheel while it has room.
     ///
-    /// An empty list is taken as it is. Music used to fail with -1728 for an
-    /// empty library, and the bridges wait until the app answers before
-    /// reading, so a successful read of nothing means there's nothing.
-    /// Ignoring it left deleted playlists on the wheel. Your stations keep
-    /// their places as missing, so they come back if the list does.
+    /// Music says when its library hasn't loaded, so its empty list means
+    /// there's nothing. Spotify lists none for a few seconds while it signs
+    /// in at login, and taking that would hide every station, so its empty
+    /// list is shown but changes nothing.
     func update(library playlists: [Playlist]) {
         if library != playlists { library = playlists }
-        if playlists != lastLibrary {
+        let isTrusted = !playlists.isEmpty || app.bridge.trustsEmptyList
+        if isTrusted, playlists != lastLibrary {
             lastLibrary = playlists
             save(playlists, forKey: libraryKey)
         }
-        if let choice {
+        if let choice, isTrusted {
             let merged = Self.merge(choice, with: playlists)
             if merged != choice {
                 logChanges(from: choice, to: merged)
@@ -317,14 +318,9 @@ final class StationList {
         }
     }
 
-    /// Script errors an app gives while it's still starting: -609 and -600
-    /// before it takes Apple Events, -1712 when it's too busy to answer.
-    nonisolated static let startingErrorCodes: Set<Int> = [-609, -600, -1712]
-
     /// Launches the app if it's closed and `launching` is true. An app that's
     /// running may have only just started, as when Settings opens at login,
-    /// so the read waits until it answers, and a read that still hits a
-    /// starting error gets one more go.
+    /// so the read waits until it answers, which retries while it starts.
     static func readPlaylists(from app: MusicApp, launching: Bool) async throws -> [Playlist] {
         let bridge = app.bridge
         if launching, !bridge.canReadPlaylists {
@@ -333,14 +329,7 @@ final class StationList {
         } else if bridge.isRunning, bridge.needsPermissionToList {
             try await bridge.waitUntilAnswering()
         }
-        do {
-            return try await bridge.playlists()
-        } catch MusicBridgeError.script(let code, _) where startingErrorCodes.contains(code) {
-            log.notice("\(app.name, privacy: .public) gave error \(code) listing its playlists, so trying once more")
-            try await Task.sleep(for: .seconds(1))
-            if bridge.isRunning, bridge.needsPermissionToList { try await bridge.waitUntilAnswering() }
-            return try await bridge.playlists()
-        }
+        return try await bridge.playlists()
     }
 
     /// The app says a station's playlist is gone, as when a tune finds it

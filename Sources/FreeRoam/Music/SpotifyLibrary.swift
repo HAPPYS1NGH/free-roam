@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import OSLog
 
 private let log = Logger(subsystem: "com.happys1ngh.freeroam", category: "music")
@@ -53,29 +53,41 @@ final class SpotifyLibrary {
     func listPlaylists() async throws -> [Playlist] {
         let listed: [SpotifyCLI.ListedPlaylist]
         do {
-            listed = try await SpotifyCLI.playlists()
+            listed = try await listOnceSignedIn()
         } catch SpotifyCLI.Failure.missing where !playlists.isEmpty {
             log.notice("Spotify has no command-line tool, so the stations are the playlists last listed")
             return playlists.map { Playlist(id: $0.id, name: $0.name) }
-        } catch MusicBridgeError.signedOut {
-            SpotifyWindow.showForSignIn()
-            throw MusicBridgeError.signedOut
         }
         // Spotify lists none while it's still signing in, so an empty list
         // keeps the saved songs, which are the fallback without the tool.
-        guard !listed.isEmpty else {
-            // Nobody signed in looks the same as a library with no playlists.
-            if try await !SpotifyCLI.status().logged_in {
-                SpotifyWindow.showForSignIn()
-                throw MusicBridgeError.signedOut
-            }
-            SpotifyCLI.note(signedIn: true)
-            return []
-        }
-        SpotifyCLI.note(signedIn: true)
+        guard !listed.isEmpty else { return [] }
         playlists = Self.merging(listed, into: playlists)
         save()
         return listed.map { Playlist(id: $0.id, name: $0.name) }
+    }
+
+    /// Nobody signed in lists nothing, or says so, and so does a Spotify
+    /// that's still signing in at login. So either answer waits that out
+    /// before it counts, and a Spotify that's been open a while is taken at
+    /// its word straight away.
+    private func listOnceSignedIn() async throws -> [SpotifyCLI.ListedPlaylist] {
+        do {
+            let listed = try await SpotifyCLI.playlists()
+            if !listed.isEmpty {
+                SpotifyCLI.note(signedIn: true)
+                return listed
+            }
+        } catch MusicBridgeError.signedOut {
+            // Checked below.
+        }
+        let launch = NSRunningApplication.runningApplications(withBundleIdentifier: SpotifyBridge.bundleID).first?.launchDate
+        guard try await SpotifyCLI.waitUntilSignedIn(launchedAt: launch) else {
+            log.notice("Nobody is signed in to Spotify")
+            SpotifyCLI.note(signedIn: false)
+            throw MusicBridgeError.signedOut
+        }
+        SpotifyCLI.note(signedIn: true)
+        return try await SpotifyCLI.playlists()
     }
 
     /// The playlist's songs: the ones saved, or read now when there are none.
@@ -114,16 +126,7 @@ final class SpotifyLibrary {
         let reading = Task { try await SpotifyCLI.playlist(id: id, known: known) }
         reads[id] = reading
         defer { reads[id] = nil }
-        let name: String
-        let tracks: [SpotifyTrack]
-        do {
-            (name, tracks) = try await reading.value
-        } catch MusicBridgeError.playlistMissing(let missing) {
-            // Deleted in Spotify, so its saved songs mustn't keep it on air.
-            playlists.removeAll { $0.id == missing }
-            save()
-            throw MusicBridgeError.playlistMissing(missing)
-        }
+        let (name, tracks) = try await reading.value
         if let index = playlists.firstIndex(where: { $0.id == id }) {
             playlists[index].tracks = tracks
             playlists[index].readAt = .now

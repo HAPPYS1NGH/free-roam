@@ -49,15 +49,6 @@ enum SpotifyWindow {
         }
     }
 
-    /// Notes that nobody is signed in, and the first time, unhides Spotify
-    /// so its login window can be seen. It doesn't take focus from the app
-    /// you're in.
-    static func showForSignIn() {
-        guard SpotifyCLI.note(signedIn: false), let spotify = running, spotify.isHidden else { return }
-        spotify.unhide()
-        log.notice("Nobody is signed in to Spotify, so it's shown for its login window")
-    }
-
     private static var running: NSRunningApplication? {
         NSRunningApplication.runningApplications(withBundleIdentifier: SpotifyBridge.bundleID).first { !$0.isTerminated }
     }

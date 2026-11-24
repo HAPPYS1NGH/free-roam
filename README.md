@@ -69,7 +69,7 @@ What it doesn't do:
 
 ### Does it work with Spotify?
 
-Yes. Pick Spotify under **Play from** in Settings, and your Spotify playlists show up there like Music's. Free Roam uses the command-line tool that comes inside the Spotify app, so changing station plays in the background without bringing Spotify forward or switching desktops. Sign in to Spotify first. If nobody is signed in, Settings says so and Free Roam leaves Spotify's window showing so you can sign in. Liked Songs isn't a station yet, because Spotify's tool can't list it.
+Yes. Pick Spotify under **Play from** in Settings, and your Spotify playlists show up there like Music's. Free Roam uses the command-line tool that comes inside the Spotify app, so changing station plays in the background without bringing Spotify forward or switching desktops. Sign in to Spotify first. If nobody is signed in, Settings says so and has a button that opens Spotify. Liked Songs isn't a station yet, because Spotify's tool can't list it.
 
 ### Spotify compatibility
 
@@ -78,8 +78,6 @@ Tested with Spotify 1.3.10.2586, the earliest version Free Roam is known to work
 - **Without the tool** (older Spotify versions, or a future one that drops it), Free Roam can't list new playlists. It keeps the playlists and songs it read last time, and plays them through AppleScript, which brings Spotify forward.
 - **Free:** Spotify plays an ad before some tunes. Free Roam waits for the ad to end, up to a minute, then drops you into the song.
 - **Premium:** no ads, so tunes start straight away.
-
-Free Roam changes Spotify's shuffle and repeat while a station plays, and puts yours back when you pick Radio Off or a tune plays nothing.
 
 ### Why does a station start in the middle of a song?
 

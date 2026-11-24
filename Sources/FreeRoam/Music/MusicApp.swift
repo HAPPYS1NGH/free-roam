@@ -52,6 +52,10 @@ protocol MusicAppBridge {
     /// Whether listing playlists sends Apple Events, and so needs, or raises,
     /// macOS's Automation prompt.
     static var needsPermissionToList: Bool { get }
+    /// Whether a list of no playlists can be believed. Music says when its
+    /// library hasn't loaded, but Spotify lists none for a few seconds while
+    /// it signs in at login, and taking that would empty the wheel.
+    static var trustsEmptyList: Bool { get }
 
     /// Never prompts. The app has to be running for macOS to answer.
     static func permission() -> MusicPermission
@@ -69,8 +73,7 @@ protocol MusicAppBridge {
 
     /// The playlists Settings lists, in order.
     static func playlists() async throws -> [Playlist]
-    /// Each track's length in seconds, in playlist order. A track the app
-    /// can't play counts as 0, so the station skips it.
+    /// Each track's length in seconds, in playlist order.
     static func trackDurations(playlistID: String) async throws -> [TimeInterval]
     static func tracks(playlistID: String) async throws -> [Track]
     /// How many tracks a playlist has, and the albums of the first ones, to
@@ -143,6 +146,7 @@ extension MusicAppBridge {
 
 extension MusicBridge: MusicAppBridge {
     static let listsSavedPlaylists = false
+    static let trustsEmptyList = true
 
     /// With Music, a station plays one track at a time and `OnAirRelay` plays
     /// the next, so repeat stays off.
