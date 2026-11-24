@@ -115,6 +115,8 @@ enum MusicBridge {
     /// The error a script raises when Music's process has gone. A number of
     /// Free Roam's own, so it can't be mistaken for one of Music's.
     fileprivate static let notRunningError = 1000
+    /// The error a script raises when the playlist it addresses has gone.
+    private static let playlistMissingError = 1001
 
     static var isRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
@@ -191,11 +193,9 @@ enum MusicBridge {
     /// Each track's length in seconds, in playlist order. Tracks with no
     /// length, such as missing files, count as 0.
     static func trackDurations(playlistID: String) async throws -> [TimeInterval] {
-        guard isPersistentID(playlistID) else { throw MusicBridgeError.invalidPersistentID(playlistID) }
         // Music can't get `every track` of an empty playlist (-1728), so it's
         // counted first.
-        return try await run("""
-            set thePlaylist to first user playlist whose persistent ID is "\(playlistID)"
+        try await run(playlist: playlistID, """
             if (count of tracks of thePlaylist) is 0 then return {}
             return duration of every track of thePlaylist
             """, parse: parseDurations)
@@ -204,9 +204,7 @@ enum MusicBridge {
     /// Every track of a playlist, in playlist order, for the caption and the
     /// albums its logo comes from.
     static func tracks(playlistID: String) async throws -> [Track] {
-        guard isPersistentID(playlistID) else { throw MusicBridgeError.invalidPersistentID(playlistID) }
-        return try await run("""
-            set thePlaylist to first user playlist whose persistent ID is "\(playlistID)"
+        try await run(playlist: playlistID, """
             if (count of tracks of thePlaylist) is 0 then return {{}, {}, {}, {}}
             set trackTitles to name of every track of thePlaylist
             set trackArtists to artist of every track of thePlaylist
@@ -225,10 +223,8 @@ enum MusicBridge {
     /// `tracks(playlistID:)`, which reads every track and took seconds for a
     /// smart playlist of thousands, it costs about the same for any size.
     static func trackCountAndAlbums(playlistID: String) async throws -> (trackCount: Int, albums: [String]) {
-        guard isPersistentID(playlistID) else { throw MusicBridgeError.invalidPersistentID(playlistID) }
         // Music can't get tracks of an empty playlist (-1728), so it's counted first.
-        return try await run("""
-            set thePlaylist to first user playlist whose persistent ID is "\(playlistID)"
+        try await run(playlist: playlistID, """
             set songTotal to count of tracks of thePlaylist
             if songTotal is 0 then return {0, {}}
             set lastIndex to songTotal
@@ -240,9 +236,8 @@ enum MusicBridge {
     /// The image data of a track's first artwork, usually a 600–1200 px JPEG,
     /// or nil when it has none. Playlists themselves report no artwork.
     static func artwork(playlistID: String, track: Int) async throws -> Data? {
-        guard isPersistentID(playlistID) else { throw MusicBridgeError.invalidPersistentID(playlistID) }
-        return try await run("""
-            set theTrack to track \(track) of (first user playlist whose persistent ID is "\(playlistID)")
+        try await run(playlist: playlistID, """
+            set theTrack to track \(track) of thePlaylist
             if (count of artworks of theTrack) is 0 then return missing value
             return raw data of artwork 1 of theTrack
             """) { isMissingValue($0) ? nil : $0.data }
@@ -262,12 +257,11 @@ enum MusicBridge {
     /// and repeat again, because they read as changed back for up to a
     /// second after `play` before settling on what was set.
     static func play(playlistID: String) async throws -> (orderChanged: Bool, track: Int) {
-        guard isPersistentID(playlistID) else { throw MusicBridgeError.invalidPersistentID(playlistID) }
-        let orderChanged = try await run("""
+        let orderChanged = try await run(playlist: playlistID, """
             set alreadyOnAir to shuffle enabled is true and song repeat is all
             set shuffle enabled to true
             set song repeat to all
-            play (first user playlist whose persistent ID is "\(playlistID)")
+            play thePlaylist
             return not alreadyOnAir
             """) { $0.booleanValue }
         let clock = ContinuousClock()
@@ -307,10 +301,9 @@ enum MusicBridge {
     /// read as all again for a second after it, so `keepSingleTrack()` is
     /// sent again once the tune has settled.
     static func play(playlistID: String, track number: Int) async throws -> String? {
-        guard isPersistentID(playlistID) else { throw MusicBridgeError.invalidPersistentID(playlistID) }
-        try await run("""
+        try await run(playlist: playlistID, """
             set song repeat to off
-            play track \(number) of (first user playlist whose persistent ID is "\(playlistID)")
+            play track \(number) of thePlaylist
             """) { _ in }
         let clock = ContinuousClock()
         let played = clock.now
@@ -598,6 +591,35 @@ enum MusicBridge {
         return (0..<list.numberOfItems).map { index in
             guard let item = list.atIndex(index + 1), !isMissingValue(item) else { return "" }
             return item.stringValue ?? ""
+        }
+    }
+
+    /// Sets `thePlaylist` to the playlist with `id`, or raises
+    /// `playlistMissingError` when Music has none, rather than the -1728 any
+    /// other missing object raises.
+    private static func findPlaylist(_ id: String) -> String {
+        """
+        try
+            set thePlaylist to first user playlist whose persistent ID is "\(id)"
+        on error number \(errAENoSuchObject)
+            error "There's no playlist \(id)." number \(playlistMissingError)
+        end try
+        """
+    }
+
+    /// Runs `body` with `thePlaylist` set to the playlist with `id`. Throws
+    /// `invalidPersistentID` before any script runs, and `playlistMissing`
+    /// when the playlist has gone.
+    private static func run<Value: Sendable>(
+        playlist id: String,
+        _ body: String,
+        parse: @escaping @Sendable (NSAppleEventDescriptor) -> Value
+    ) async throws -> Value {
+        guard isPersistentID(id) else { throw MusicBridgeError.invalidPersistentID(id) }
+        do {
+            return try await run(findPlaylist(id) + "\n" + body, parse: parse)
+        } catch MusicBridgeError.script(let code, _) where code == playlistMissingError {
+            throw MusicBridgeError.playlistMissing(id)
         }
     }
 
