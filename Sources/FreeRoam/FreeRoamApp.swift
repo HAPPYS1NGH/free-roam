@@ -81,6 +81,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var welcome = WelcomeWindow(stations: stations, selectApp: selectApp)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task {
+            guard await RunningCopy.settle() else { return }
+            start()
+        }
+    }
+
+    private func start() {
         CaptionFont.register()
         stations.reload()
         welcome.showIfNeeded()
@@ -99,8 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Radio Off until it reads the new one.
     func selectApp(_ app: MusicApp) {
         let previous = MusicApp.current
-        guard app != previous else { return }
+        // Saved even when it's the app already in use, so picking it counts
+        // as a choice for anyone who upgraded from 0.1.0.
         MusicApp.current = app
+        guard app != previous else { return }
         log.notice("Switched from \(previous.name, privacy: .public) to \(app.name, privacy: .public)")
         stations.switchApp(to: app)
         wheel?.appChanged()
@@ -110,6 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard previous.bridge.isRunning, previous.bridge.permission() == .allowed else { return }
         Task {
             do {
+                try await previous.bridge.pause()
+                // A tune's `play` takes a few hundred milliseconds to land,
+                // so one already on its way can start after the first pause.
+                try await Task.sleep(for: .milliseconds(700))
+                guard MusicApp.current != previous else { return }
                 try await previous.bridge.pause()
             } catch MusicBridgeError.notRunning {
                 // It quit while the pause waited its turn.
