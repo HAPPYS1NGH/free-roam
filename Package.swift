@@ -5,7 +5,7 @@ let package = Package(
     name: "FreeRoam",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
     ],
     targets: [
         // scripts/bundle.sh copies Info.plist, Resources and Sparkle.framework
