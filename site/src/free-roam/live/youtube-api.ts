@@ -67,8 +67,12 @@ export function loadYouTubeApi(): Promise<YouTubeApi> {
     window.onYouTubeIframeAPIReady = () => {
       clearTimeout(timeout)
       previous?.()
-      if (window.YT) resolve(window.YT)
-      else reject(new Error("YouTube API loaded without YT"))
+      if (window.YT) {
+        // Kept even when it lands after the timeout: a ready API never calls
+        // back again, so loading it a second time would only time out.
+        loading = Promise.resolve(window.YT)
+        resolve(window.YT)
+      } else reject(new Error("YouTube API loaded without YT"))
     }
     script.src = "https://www.youtube.com/iframe_api"
     script.async = true
