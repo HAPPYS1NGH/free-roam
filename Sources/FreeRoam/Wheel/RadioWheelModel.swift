@@ -450,8 +450,8 @@ final class RadioWheelModel {
     /// so picking it again tries again. A playlist that's gone is hidden as
     /// missing, as the next read of the app's playlists would.
     private func tuneFailed(_ id: String, with error: any Error) {
-        guard tunedID == id, let text = Self.notice(for: error, station: stationName(id: id), app: MusicApp.current) else { return }
-        notice = text
+        guard tunedID == id else { return }
+        if let text = Self.notice(for: error, station: stationName(id: id), app: MusicApp.current) { notice = text }
         tunedID = nil
         relay.airing = nil
         if case MusicBridgeError.playlistMissing = error { stationList.markMissing(id) }
@@ -462,6 +462,7 @@ final class RadioWheelModel {
         switch error {
         case MusicBridgeError.notPermitted: "Allow Free Roam to control \(app.name)"
         case MusicBridgeError.playlistMissing: "\(station) isn't in \(app.name) anymore"
+        case MusicBridgeError.signedOut: "Sign in to \(app.name)"
         default: nil
         }
     }

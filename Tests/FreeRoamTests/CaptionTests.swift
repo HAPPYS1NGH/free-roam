@@ -63,6 +63,8 @@ struct CaptionTests {
             == "Allow Free Roam to control Spotify")
         #expect(RadioWheelModel.notice(for: MusicBridgeError.playlistMissing("X"), station: "Late Night", app: .music)
             == "Late Night isn't in Music anymore")
+        #expect(RadioWheelModel.notice(for: MusicBridgeError.signedOut, station: "Late Night", app: .spotify)
+            == "Sign in to Spotify")
         #expect(RadioWheelModel.notice(for: MusicBridgeError.notRunning, station: "Late Night", app: .music) == nil)
     }
 

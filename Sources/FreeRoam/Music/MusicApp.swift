@@ -22,6 +22,14 @@ enum MusicApp: String, CaseIterable, Codable, Sendable {
         UserDefaults.standard.string(forKey: defaultsKey).flatMap(MusicApp.init) != nil
     }
 
+    /// 0.2.0 saved no choice when you kept Music, so a copy that has run
+    /// Sparkle, which 0.1.0 didn't have, has already been offered it. Called
+    /// before Sparkle starts, because it marks its own first launch.
+    static func keepMusicIfUpdatedBefore(sparkleRanBefore: Bool) {
+        guard sparkleRanBefore, !hasBeenChosen else { return }
+        current = .music
+    }
+
     /// The bridge to the current app.
     static var bridge: any MusicAppBridge.Type { current.bridge }
 
@@ -88,7 +96,7 @@ protocol MusicAppBridge {
     /// The fallback when `play(playlistID:track:)` fails: the playlist on
     /// shuffle. Returns whether shuffle or repeat changed, and the 1-based
     /// track it started on, or 0 when the app can't say. When nothing
-    /// plays, shuffle and repeat go back to how they were.
+    /// plays, Music puts shuffle and repeat back as they were.
     static func play(playlistID: String) async throws -> (orderChanged: Bool, track: Int)
     /// Sent again a moment after `play(playlistID:track:)`, so the station
     /// carries on from the track on air the way its clock expects.

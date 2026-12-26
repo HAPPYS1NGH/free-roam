@@ -31,6 +31,7 @@ final class Updater: NSObject, @preconcurrency SPUStandardUserDriverDelegate {
             log.notice("No SUFeedURL in Info.plist, so updates are off")
             return
         }
+        MusicApp.keepMusicIfUpdatedBefore(sparkleRanBefore: UserDefaults.standard.bool(forKey: "SUHasLaunchedBefore"))
         let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: self)
         canCheckObservation = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
             // Sparkle changes it on the main thread.

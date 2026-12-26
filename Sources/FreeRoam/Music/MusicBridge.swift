@@ -550,12 +550,15 @@ enum MusicBridge {
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
-    /// Music is listed as running before it takes scripts, so this waits
-    /// until it answers one. The script raises macOS's prompt if Free Roam
-    /// hasn't been allowed or refused yet.
+    /// Music is listed as running before it takes scripts, and answers them
+    /// a moment before its library has loaded, so this waits for both. The
+    /// script raises macOS's prompt if Free Roam hasn't been allowed or
+    /// refused yet.
     static func waitUntilAnswering() async throws {
         try await retryWhileStarting(for: .seconds(15)) {
-            try await run("get version") { _ in }
+            try await run("""
+                if not (exists library playlist 1) then error "The library hasn't loaded yet" number \(connectionInvalid)
+                """) { _ in }
         }
     }
 
