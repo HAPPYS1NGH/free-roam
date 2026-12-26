@@ -18,6 +18,7 @@ export function useProductAudio() {
   }, [])
 
   const toggle = async () => {
+    if (loading) return
     if (enabled && !error) { setEnabled(false); return }
     unlockAudio()
     setLoading(true)

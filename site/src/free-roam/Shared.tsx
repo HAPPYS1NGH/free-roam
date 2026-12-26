@@ -26,7 +26,7 @@ export function DownloadButton({ size = "lg", className = "", children = "Downlo
 
 export function SoundToggle() {
   const { audio } = useRadio()
-  return <button className="p-sound" aria-pressed={audio.enabled && !audio.error} disabled={audio.loading} onClick={audio.toggle}>
+  return <button className="p-sound" aria-pressed={audio.enabled && !audio.error} aria-disabled={audio.loading} onClick={audio.toggle}>
     {audio.loading ? "Loading sounds…" : audio.error ? "Retry sound" : audio.enabled ? "Sound on" : "Sound off"}
   </button>
 }

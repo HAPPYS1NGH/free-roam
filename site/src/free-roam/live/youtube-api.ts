@@ -48,23 +48,35 @@ declare global {
 
 let loading: Promise<YouTubeApi> | null = null
 
+// A captive portal or a blocker can answer iframe_api with a 200 that never
+// calls back, which would leave the caption "connecting" forever.
+const READY_TIMEOUT_MS = 10_000
+
 export function loadYouTubeApi(): Promise<YouTubeApi> {
   if (loading) return loading
   loading = new Promise((resolve, reject) => {
     const previous = window.onYouTubeIframeAPIReady
-    window.onYouTubeIframeAPIReady = () => {
-      previous?.()
-      if (window.YT) resolve(window.YT)
-      else reject(new Error("YouTube API loaded without YT"))
-    }
     const script = document.createElement("script")
-    script.src = "https://www.youtube.com/iframe_api"
-    script.async = true
-    script.onerror = () => {
+    const fail = (error: Error) => {
+      clearTimeout(timeout)
       loading = null
       script.remove()
-      reject(new Error("Couldn't reach YouTube"))
+      reject(error)
     }
+    const timeout = setTimeout(() => fail(new Error("Couldn't reach YouTube")), READY_TIMEOUT_MS)
+    window.onYouTubeIframeAPIReady = () => {
+      clearTimeout(timeout)
+      previous?.()
+      if (window.YT) {
+        // Kept even when it lands after the timeout: a ready API never calls
+        // back again, so loading it a second time would only time out.
+        loading = Promise.resolve(window.YT)
+        resolve(window.YT)
+      } else reject(new Error("YouTube API loaded without YT"))
+    }
+    script.src = "https://www.youtube.com/iframe_api"
+    script.async = true
+    script.onerror = () => fail(new Error("Couldn't reach YouTube"))
     document.head.append(script)
   })
   return loading
